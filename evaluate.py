@@ -136,9 +136,9 @@ def evaluate_system():
     fifo_waste_rate = (spoiled_items / total_items) * 100.0
 
     # Under Dynamic FEFO:
-    # Produce flagged with RSL <= 2.5 days or Grade C is fast-tracked (markdown/kitchen conversion)
+    # Produce flagged with RSL <= 2.5 days is sold first
     intercepted_early = ((pred_rsl <= 2.5) & (y_test_stage < 5)).sum()
-    successful_salvage_rate = 0.82  # 82% conversion rate via discount or food-service repurposing
+    successful_salvage_rate = 0.82
     salvaged_items = intercepted_early * successful_salvage_rate
 
     # Residual waste under FEFO
@@ -177,7 +177,7 @@ def image_path_for(file_name: str) -> str:
 
 def _stage_and_days(res: dict) -> tuple:
     """Read the predicted stage and days left from a predict() result."""
-    return res["predicted_stage"], res["remaining_shelf_life_days"]
+    return res["ripening_stage"], res["days_left"]
 
 
 def evaluate_pipeline(rows: pd.DataFrame = None, bundle: dict = None, n_jobs: int = 8) -> dict:

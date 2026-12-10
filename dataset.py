@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 import numpy as np
 
+from config import STAGE_NAMES
 from features import extract_features, FEATURE_NAMES
 
 DATASET_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -61,14 +62,7 @@ def compute_ground_truth_rsl(excel_path: str = EXCEL_PATH) -> pd.DataFrame:
     df_merged.reset_index(drop=True, inplace=True)
 
     # Add descriptive stage label
-    stage_labels = {
-        1: "Underripe (Hard/Intact)",
-        2: "Breaking (Pre-Visual Softening)",
-        3: "Ripe Stage 1 (Firm-Edible)",
-        4: "Ripe Stage 2 (Optimal Ready-to-Eat)",
-        5: "Overripe (Senescent/Decayed)"
-    }
-    df_merged['Stage_Label'] = df_merged['Ripening Index Classification'].map(stage_labels)
+    df_merged['Stage_Label'] = df_merged['Ripening Index Classification'].map(STAGE_NAMES)
 
     # Continuous internal degradation benchmark (% of life elapsed)
     df_merged['Degradation_Index'] = np.where(
@@ -79,16 +73,6 @@ def compute_ground_truth_rsl(excel_path: str = EXCEL_PATH) -> pd.DataFrame:
 
     # Commercial Produce Quality Score (0 - 100%)
     df_merged['Quality_Score'] = (100.0 - df_merged['Degradation_Index']).clip(lower=0.0, upper=100.0).round(1)
-
-    # Commercial Quality Grade
-    quality_grades = {
-        1: "Grade A (Premium Fresh)",
-        2: "Grade A (Fresh Breaking)",
-        3: "Grade B (Standard Retail)",
-        4: "Grade C (Markdown / Deli)",
-        5: "Reject (Bio-Divert)"
-    }
-    df_merged['Quality_Grade'] = df_merged['Ripening Index Classification'].map(quality_grades)
 
     return df_merged
 
