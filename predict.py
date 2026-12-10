@@ -64,7 +64,10 @@ def predict(
     deg_reg = bundle['deg_reg']
     quality_reg = bundle.get('quality_reg', None)
 
-    feats_dict = extract_features(image_input)
+    extracted = extract_features(image_input, bundle['feature_refs'])
+    if not extracted["ok"]:
+        return {"error": "Fruit not found in image"}
+    feats_dict = extracted["features"]
     feat_df = pd.DataFrame([feats_dict])[FEATURE_NAMES]
 
     pred_stage = int(stage_clf.predict(feat_df)[0])
@@ -74,8 +77,6 @@ def predict(
         pred_qual = float(np.clip(quality_reg.predict(feat_df)[0], 0.0, 100.0))
     else:
         pred_qual = float(np.clip(100.0 - pred_deg, 0.0, 100.0))
-
-    decay_pct = float(feats_dict.get('decay_pct', 0.0))
 
     is_overripe = (pred_stage == 5) or (pred_qual <= 10.0)
     rec_temp = RECOMMENDED_STORAGE_C
@@ -138,7 +139,7 @@ def predict(
         "early_warning_text": warn_text,
         "quality_score_pct": round(pred_qual, 1),
         "internal_degradation_index_pct": round(pred_deg, 1),
-        "surface_decay_pct": round(decay_pct, 1),
+        "warnings": list(extracted["warnings"]),
         "storage_analysis": {
             "current_conditions": {
                 "temperature_c": round(float(temperature_c), 1),
@@ -165,7 +166,7 @@ def predict(
             "excess_green_chlorophyll": round(feats_dict['exg'], 3),
             "excess_red_browning": round(feats_dict['exr'], 3),
             "browning_ratio": round(feats_dict['browning_ratio'], 3),
-            "surface_necrosis_decay_pct": round(decay_pct, 1),
+            "dark_skin_pct": round(feats_dict['dark_skin_pct'], 1),
             "texture_energy": round(feats_dict['glcm_energy'], 4),
             "surface_roughness_laplacian": round(feats_dict['laplacian_var'], 1)
         }
@@ -214,6 +215,9 @@ def main():
         sys.exit(1)
 
     res = predict(image_path, temperature_c=args.temp)
+    if "error" in res:
+        print(f"Error: {res['error']}")
+        sys.exit(1)
 
     if args.json:
         print(json.dumps(res, indent=2))
@@ -222,6 +226,8 @@ def main():
     print("=" * 68)
     print(" AVOCADO RIPENING AND SHELF-LIFE REPORT")
     print("=" * 68)
+    for w in res['warnings']:
+        print(f"WARNING: {w}")
     print(f"Image:             {os.path.basename(res['image_path'])}")
     print(f"Ripening Stage:    Stage {res['ripening_stage']} - {res['ripening_stage_name']}")
     print(f"Days Left:         {res['days_left']} days (at {args.temp} °C)")

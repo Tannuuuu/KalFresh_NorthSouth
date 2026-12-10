@@ -25,7 +25,7 @@ from sklearn.metrics import (
     classification_report
 )
 
-from dataset import build_or_load_dataset, get_train_test_split
+from dataset import build_or_load_dataset, get_train_test_split, labelled, load_feature_refs
 from features import FEATURE_NAMES
 
 MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
@@ -43,7 +43,8 @@ def train_models():
     df = build_or_load_dataset()
 
     # 2. Split train/test strictly by avocado fruit Sample ID
-    train_df, test_df = get_train_test_split(df, test_ratio=0.2, random_state=42)
+    train_df, test_df = get_train_test_split(df)
+    train_df, test_df = labelled(train_df), labelled(test_df)
 
     X_train = train_df[FEATURE_NAMES]
     X_test = test_df[FEATURE_NAMES]
@@ -185,6 +186,7 @@ def train_models():
         'deg_reg': deg_reg,
         'quality_reg': quality_reg,
         'feature_names': FEATURE_NAMES,
+        'feature_refs': load_feature_refs(),
         'feature_names_with_temp': feats_with_temp,
         'metrics': {
             'stage_accuracy': float(stage_acc),

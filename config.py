@@ -58,3 +58,34 @@ JND_DELTA_E = 2.3
 
 # Uploads
 MAX_UPLOAD_MEGAPIXELS = 25
+
+# Segmentation (features.segment_fruit / prepare_image)
+SEG_BLUR_KSIZE = 5             # Gaussian blur before Otsu
+SEG_MORPH_KSIZE = 5            # open/close kernel
+SEG_CORNER_PX = 10             # corner patch size used to detect a bright background
+SEG_BRIGHT_BG = 130.0          # mean corner grey above this = bright background
+SEG_MIN_CONTOUR_FRAC = 0.02    # largest contour must cover this share to be used
+SEGMENT_LONG_SIDE = 384        # first-pass segmentation size (longest side, px)
+CROP_PAD_FRAC = 0.10           # padding around the fruit bounding box
+
+# Texture (features)
+ERODE_KSIZE = 7                # ellipse kernel used to keep texture inside the fruit
+GLCM_LEVELS = 16               # grey levels for the co-occurrence matrix
+
+# Dark-skin pixel rule: L* < DARK_L_MAX or (a* > DARK_A_MIN and ExR > DARK_EXR_MIN)
+DARK_L_MAX = 35.0
+DARK_A_MIN = -5.0
+DARK_EXR_MIN = 0.13
+
+# Colour normalisation against a neutral background (white reference)
+BG_MIN_FRAC = 0.20             # background must cover at least this share of the image
+BG_MIN_V = 150.0               # and have median HSV value at least this
+
+# Colour-change map
+DELTA_E_HIST_BIN = 0.1         # histogram bin width for the per-pixel ΔE percentile
+DELTA_E_HIST_MAX = 200.0       # histogram upper edge
+COLOUR_MAP_PCT = 99.0          # percentile of training per-pixel ΔE mapped to full scale
+COLOUR_MAP_ALPHA = 0.55        # overlay opacity on fruit pixels
+
+# Feature extraction run
+MAX_EXTRACTION_FAIL_FRAC = 0.01  # fail the dataset build above this share of failed images
