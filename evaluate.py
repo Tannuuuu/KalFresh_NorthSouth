@@ -10,6 +10,8 @@ Evaluates model performance on the held-out avocado test split:
 """
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -23,7 +25,8 @@ from sklearn.metrics import (
     classification_report
 )
 
-from dataset import build_or_load_dataset, get_train_test_split
+from config import GROUP_TEMP_C, RANDOM_SEED, TEST_RATIO
+from dataset import IMAGE_DIR, build_or_load_dataset, get_train_test_split
 from features import FEATURE_NAMES
 
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "model_bundle.joblib")
@@ -167,5 +170,78 @@ def evaluate_system():
     }
 
 
+def image_path_for(file_name: str) -> str:
+    """Return the on-disk path of a dataset image from its `File Name`."""
+    return os.path.join(IMAGE_DIR, f"{file_name}.jpg")
+
+
+def _stage_and_days(res: dict) -> tuple:
+    """Read the predicted stage and days left from a predict() result."""
+    return res["predicted_stage"], res["remaining_shelf_life_days"]
+
+
+def evaluate_pipeline(rows: pd.DataFrame = None, bundle: dict = None, n_jobs: int = 8) -> dict:
+    """
+    Run predict() on every row exactly as the app does (image + storage-group temperature).
+    Returns n_images, stage_accuracy, stage_mae, days_left_mae and a per-image DataFrame.
+    """
+    from predict import predict
+
+    if rows is None:
+        df = build_or_load_dataset()
+        _, rows = get_train_test_split(df, test_ratio=TEST_RATIO, random_state=RANDOM_SEED)
+
+    def _run(row):
+        res = predict(image_path_for(row["File Name"]), temperature_c=GROUP_TEMP_C[row["Storage Group"]])
+        stage, days = _stage_and_days(res)
+        return {
+            "File Name": row["File Name"],
+            "true_stage": int(row["Ripening Index Classification"]),
+            "pred_stage": int(stage),
+            "true_days": float(row["RSL"]),
+            "pred_days": float(days),
+        }
+
+    records = [r for _, r in rows.iterrows()]
+    with ThreadPoolExecutor(max_workers=n_jobs) as ex:
+        per_image = pd.DataFrame(list(ex.map(_run, records)))
+
+    return {
+        "n_images": len(per_image),
+        "stage_accuracy": float((per_image["pred_stage"] == per_image["true_stage"]).mean()),
+        "stage_mae": float((per_image["pred_stage"] - per_image["true_stage"]).abs().mean()),
+        "days_left_mae": float((per_image["pred_days"] - per_image["true_days"]).abs().mean()),
+        "per_image": per_image,
+    }
+
+
+def evaluate_raw(bundle: dict = None) -> dict:
+    """Stage accuracy of the stage model on cached held-out features, without predict()."""
+    bundle = bundle or joblib.load(MODEL_PATH)
+    df = build_or_load_dataset()
+    _, test_df = get_train_test_split(df, test_ratio=TEST_RATIO, random_state=RANDOM_SEED)
+    pred = bundle['stage_clf'].predict(test_df[FEATURE_NAMES])
+    y = test_df['Ripening Index Classification'].to_numpy()
+    return {
+        "n_images": len(test_df),
+        "stage_accuracy": float(np.mean(pred == y)),
+        "stage_mae": float(np.mean(np.abs(pred - y))),
+    }
+
+
+def print_pipeline_summary() -> dict:
+    """Print raw-model vs full-pipeline stage accuracy on the held-out split."""
+    raw = evaluate_raw()
+    pipe = evaluate_pipeline()
+    print("\n--- PIPELINE (predict()) VS RAW MODEL, HELD-OUT SPLIT ---")
+    print(f"  Images:                     {pipe['n_images']}")
+    print(f"  Raw model stage accuracy:   {raw['stage_accuracy'] * 100:.2f}%")
+    print(f"  predict() stage accuracy:   {pipe['stage_accuracy'] * 100:.2f}%")
+    print(f"  predict() stage MAE:        {pipe['stage_mae']:.3f}")
+    print(f"  predict() days-left MAE:    {pipe['days_left_mae']:.2f} days")
+    return {"raw": raw, "pipeline": {k: v for k, v in pipe.items() if k != "per_image"}}
+
+
 if __name__ == "__main__":
     evaluate_system()
+    print_pipeline_summary()

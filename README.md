@@ -1,7 +1,7 @@
 # KalFresh: Predicting the Unseen
 ### Pre-Visual Food Waste Mitigation, Produce Quality Assessment & Dynamic FEFO Routing
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Framework](https://img.shields.io/badge/Framework-OpenCV%20%7C%20LightGBM%20%7C%20Streamlit-orange.svg)]()
 [![Dataset](https://img.shields.io/badge/Dataset-Hass%20Avocado%20Ripening%20(13.6k%20Images)-success.svg)]()
@@ -483,7 +483,7 @@ KalFresh_NorthSouth/
 ## 12. Installation & Step-by-Step Quickstart
 
 ### Prerequisites
-- Python 3.10+
+- Python 3.11 (tested with Python 3.11.16; exact package versions are pinned in `requirements.txt`)
 - Git
 
 ### Step 1: Clone Repository & Create Virtual Environment
