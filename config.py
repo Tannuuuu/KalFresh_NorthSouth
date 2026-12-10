@@ -115,3 +115,15 @@ RECOMMEND_MOVE = ("Moving the fruit from {temp:.1f} °C to the recommended {rec:
 
 # Sample library in the app: photos per stage, drawn from held-out fruit
 SAMPLES_PER_STAGE = 2
+
+# FEFO vs FIFO simulation (evaluate.simulate_policy)
+SIM_ARRIVALS_PER_DAY = 10
+SIM_DEMAND_PER_DAY = 8
+SIM_SEEDS = 20
+SIM_DAYS = 60
+
+# Evaluation details
+EOL_TOLERANCE_DAYS = 2.0          # "predicted end-of-life day within ±2 days"
+EARLY_STAGES = (1, 2)             # stages that still look unripe
+ROBUST_BRIGHTNESS = (0.8, 1.2)    # brightness factors (±20 %)
+ROBUST_COLOUR_TEMP = (0.9, 1.1)   # factor applied to B (and its inverse partner to R): ±10 %

@@ -1,0 +1,241 @@
+{
+  "bundle": {
+    "trained_at": "2026-12-10T19:45:36+00:00",
+    "git_commit": "87a73a501e7ad225ecf9d6a7c0614a3b1068d0bc",
+    "q10": 2.0804880262777954
+  },
+  "heldout_parity": {
+    "raw": {
+      "n_images": 2601,
+      "stage_accuracy": 0.6647443291041907,
+      "stage_mae": 0.3479430988081507
+    },
+    "raw_all": {
+      "n_images": 2654,
+      "stage_accuracy": 0.6672946495855313,
+      "stage_mae": 0.34513941220798794
+    },
+    "pipeline": {
+      "n_images": 2654,
+      "n_answered": 2601,
+      "n_rejected": 53,
+      "stage_accuracy": 0.6647443291041907,
+      "stage_mae": 0.3479430988081507,
+      "days_left_mae": 0.9492502883506344,
+      "days_left_rmse": 1.4452988925785866,
+      "qwk": 0.9074376851033911
+    }
+  },
+  "grouped_cv": {
+    "stage_accuracy": {
+      "mean": 0.6559333128931318,
+      "std": 0.020737292121326446,
+      "folds": [
+        0.6800718132854578,
+        0.6585102554875855,
+        0.6405965805747544,
+        0.625135037810587,
+        0.6753528773072747
+      ]
+    },
+    "stage_mae": {
+      "mean": 0.3580234512824466,
+      "std": 0.02441688944516121,
+      "folds": [
+        0.3242369838420108,
+        0.3540842029507017,
+        0.38159330665696617,
+        0.38926899531868925,
+        0.34093376764386535
+      ]
+    },
+    "qwk": {
+      "mean": 0.9036464240777754,
+      "std": 0.008604053968141985,
+      "folds": [
+        0.9171242518753495,
+        0.9051886379898917,
+        0.8943057547511747,
+        0.8943746807215316,
+        0.9072387950509297
+      ]
+    },
+    "days_left_mae": {
+      "mean": 0.9510407758240985,
+      "std": 0.03144274051245718,
+      "folds": [
+        0.9211131059245959,
+        0.9684418855703492,
+        0.9937068024736267,
+        0.9088584803745048,
+        0.9630836047774158
+      ]
+    },
+    "days_left_rmse": {
+      "mean": 1.4324962932004877,
+      "std": 0.057907926482939846,
+      "folds": [
+        1.3736726905206444,
+        1.483160848631974,
+        1.4991582456887558,
+        1.355367834261431,
+        1.4511218468996332
+      ]
+    },
+    "n_rejected_total": 287,
+    "n_images_total": 14140
+  },
+  "leave_one_group_out": {
+    "T10": {
+      "days_left_mae": 3.0931060044477388,
+      "stage_accuracy": 0.5415122312824314,
+      "n_answered": 8094,
+      "n_rejected": 372
+    },
+    "T20": {
+      "days_left_mae": 0.7052348512011473,
+      "stage_accuracy": 0.6339189673718179,
+      "n_answered": 2789,
+      "n_rejected": 45
+    },
+    "Tam": {
+      "days_left_mae": 0.5271301247771836,
+      "stage_accuracy": 0.6188948306595365,
+      "n_answered": 2805,
+      "n_rejected": 35
+    }
+  },
+  "baselines": {
+    "KalFresh": {
+      "days_left_mae_all": 0.9509275969104164,
+      "days_left_mae_stage_1_2": 1.441655437921078
+    },
+    "date_only": {
+      "days_left_mae_all": 0.8971203276203076,
+      "days_left_mae_stage_1_2": 1.5101309093110145
+    },
+    "hue_only": {
+      "days_left_mae_all": 1.1033860822974384,
+      "days_left_mae_stage_1_2": 1.6819767961088
+    },
+    "n_photos": 13853,
+    "n_photos_stage_1_2": 5195,
+    "kalfresh_beats_date_only": false
+  },
+  "fruit_day": {
+    "per_photo": {
+      "stage_accuracy": 0.6559589980509637,
+      "days_left_mae": 0.9509275969104164,
+      "n": 13853
+    },
+    "per_fruit_day": {
+      "stage_accuracy": 0.6403010508378302,
+      "days_left_mae": 0.9105083783016189,
+      "n": 7042
+    }
+  },
+  "early_stage": {
+    "days_left_mae": 1.441655437921078,
+    "n_photos": 5195,
+    "n_fruit": 426,
+    "share_fruit_eol_within_tolerance": 0.8497652582159625
+  },
+  "fefo_simulation": {
+    "n_fruit_in_pool": 83,
+    "seeds": 20,
+    "days": 60,
+    "arrivals_per_day": 10,
+    "demand_per_day": 8,
+    "FIFO": {
+      "waste_pct_mean": 10.516666666666666,
+      "waste_pct_std": 0.5294126724756198
+    },
+    "FEFO": {
+      "waste_pct_mean": 6.325,
+      "waste_pct_std": 0.661385330617149
+    },
+    "relative_reduction_pct": 39.85736925515055
+  },
+  "perceptibility": {
+    "n_fruit": 426,
+    "median": 3.780980567379918,
+    "iqr": [
+      2.544680891622848,
+      5.409659783818514
+    ],
+    "share_below_jnd": 0.20422535211267606,
+    "jnd_delta_e": 2.3
+  },
+  "colour_robustness": {
+    "none_1": {
+      "with_normalisation": {
+        "stage_accuracy": 0.6647443291041907,
+        "days_left_mae": 0.9492502883506344,
+        "n_answered": 2601,
+        "n_rejected": 53
+      },
+      "without_normalisation": {
+        "stage_accuracy": 0.6552395792754188,
+        "days_left_mae": 0.9328788469029995,
+        "n_answered": 2567,
+        "n_rejected": 87
+      }
+    },
+    "brightness_0.8": {
+      "with_normalisation": {
+        "stage_accuracy": 0.6676899462778204,
+        "days_left_mae": 0.9479278587874136,
+        "n_answered": 2606,
+        "n_rejected": 48
+      },
+      "without_normalisation": {
+        "stage_accuracy": 0.6250746268656716,
+        "days_left_mae": 1.5549253731343284,
+        "n_answered": 1675,
+        "n_rejected": 979
+      }
+    },
+    "brightness_1.2": {
+      "with_normalisation": {
+        "stage_accuracy": 0.5960846983619656,
+        "days_left_mae": 1.077267279264882,
+        "n_answered": 2503,
+        "n_rejected": 151
+      },
+      "without_normalisation": {
+        "stage_accuracy": 0.5479744136460555,
+        "days_left_mae": 1.1998294243070362,
+        "n_answered": 2345,
+        "n_rejected": 309
+      }
+    },
+    "colour_temperature_0.9": {
+      "with_normalisation": {
+        "stage_accuracy": 0.6625719769673705,
+        "days_left_mae": 0.9785028790786948,
+        "n_answered": 2605,
+        "n_rejected": 49
+      },
+      "without_normalisation": {
+        "stage_accuracy": 0.3890564411891426,
+        "days_left_mae": 1.9054717794054288,
+        "n_answered": 2321,
+        "n_rejected": 333
+      }
+    },
+    "colour_temperature_1.1": {
+      "with_normalisation": {
+        "stage_accuracy": 0.6616685890042291,
+        "days_left_mae": 0.9296039984621298,
+        "n_answered": 2601,
+        "n_rejected": 53
+      },
+      "without_normalisation": {
+        "stage_accuracy": 0.4081534772182254,
+        "days_left_mae": 1.7069064748201437,
+        "n_answered": 2085,
+        "n_rejected": 569
+      }
+    }
+  }
+}
