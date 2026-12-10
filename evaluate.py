@@ -25,8 +25,8 @@ from sklearn.metrics import (
     classification_report
 )
 
-from config import GROUP_TEMP_C, RANDOM_SEED, TEST_RATIO
-from dataset import IMAGE_DIR, build_or_load_dataset, get_train_test_split
+from config import GROUP_TEMP_C
+from dataset import build_or_load_dataset, get_train_test_split, image_path_for, labelled
 from features import FEATURE_NAMES
 
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "model_bundle.joblib")
@@ -48,7 +48,8 @@ def evaluate_system():
 
     # Load dataset & held-out test split (fruit-level split, zero data leakage)
     df = build_or_load_dataset()
-    _, test_df = get_train_test_split(df, test_ratio=0.2, random_state=42)
+    _, test_df = get_train_test_split(df)
+    test_df = labelled(test_df)
 
     X_test = test_df[FEATURE_NAMES]
     y_test_stage = test_df['Ripening Index Classification']
@@ -170,11 +171,6 @@ def evaluate_system():
     }
 
 
-def image_path_for(file_name: str) -> str:
-    """Return the on-disk path of a dataset image from its `File Name`."""
-    return os.path.join(IMAGE_DIR, f"{file_name}.jpg")
-
-
 def _stage_and_days(res: dict) -> tuple:
     """Read the predicted stage and days left from a predict() result."""
     return res["ripening_stage"], res["days_left"]
@@ -189,7 +185,8 @@ def evaluate_pipeline(rows: pd.DataFrame = None, bundle: dict = None, n_jobs: in
 
     if rows is None:
         df = build_or_load_dataset()
-        _, rows = get_train_test_split(df, test_ratio=TEST_RATIO, random_state=RANDOM_SEED)
+        _, rows = get_train_test_split(df)
+        rows = labelled(rows)
 
     def _run(row):
         res = predict(image_path_for(row["File Name"]), temperature_c=GROUP_TEMP_C[row["Storage Group"]])
@@ -219,7 +216,8 @@ def evaluate_raw(bundle: dict = None) -> dict:
     """Stage accuracy of the stage model on cached held-out features, without predict()."""
     bundle = bundle or joblib.load(MODEL_PATH)
     df = build_or_load_dataset()
-    _, test_df = get_train_test_split(df, test_ratio=TEST_RATIO, random_state=RANDOM_SEED)
+    _, test_df = get_train_test_split(df)
+    test_df = labelled(test_df)
     pred = bundle['stage_clf'].predict(test_df[FEATURE_NAMES])
     y = test_df['Ripening Index Classification'].to_numpy()
     return {

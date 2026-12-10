@@ -1,0 +1,83 @@
+## Phase 2: dataset build (python dataset.py)
+Fruit-level split: 11936 train images (383 fruit) | 2774 test images (95 fruit)
+Background reference from 11936 training photos: BGR [234.0, 225.0, 222.0]
+Stage 1 CIELAB reference from 2902 training photos: [46.25, -10.529999732971191, 21.020000457763672]
+Extracting features for 14710 photos with 12 threads...
+Per-pixel ΔE 99th percentile (training): 39.8
+Failed images: 0 of 14710 (0.00%); background-not-neutral warnings: 0
+Saved 14710 records to D:\KalFresh_NorthSouth\data\avocado_features.parquet and references to D:\KalFresh_NorthSouth\data\feature_refs.json in 179s.
+Mean dark_skin_pct by stage:
+Ripening Index Classification
+1    17.7
+2    52.9
+3    95.7
+4    99.0
+5    99.0
+
+Note: the train/test split now draws from all 478 fruit (sorted Sample IDs), so the held-out set differs from Phase 0/1.
+
+## pytest -q
+............................                                             [100%]
+28 passed in 8.64s
+## python evaluate.py
+========================================================================
+ PRE-VISUAL FOOD WASTE MITIGATION: SYSTEM EVALUATION REPORT
+========================================================================
+Loaded 14710 records with 38 features from D:\KalFresh_NorthSouth\data\avocado_features.parquet.
+Fruit-level split: 11936 train images (383 fruit) | 2774 test images (95 fruit)
+
+--- 1. RIPENING / DEGRADATION STAGE CLASSIFICATION ---
+  Exact Accuracy:             65.66%
+  Within ±1 Stage Tolerance:  97.13%
+  Macro F1 Score:             0.6517
+
+Detailed Per-Class Performance:
+               precision    recall  f1-score   support
+
+  1-Underripe      0.838     0.871     0.854       566
+   2-Breaking      0.636     0.598     0.616       376
+   3-FirmRipe      0.577     0.639     0.607       452
+4-OptimalRipe      0.584     0.505     0.542       618
+   5-Overripe      0.619     0.660     0.639       530
+
+     accuracy                          0.657      2542
+    macro avg      0.651     0.655     0.652      2542
+ weighted avg      0.654     0.657     0.654      2542
+
+Confusion Matrix (Rows: Actual, Cols: Predicted):
+               1-Underripe  2-Breaking  3-FirmRipe  4-OptimalRipe  5-Overripe
+1-Underripe            493          71           2              0           0
+2-Breaking              94         225          55              2           0
+3-FirmRipe               1          56         289             81          25
+4-OptimalRipe            0           2         114            312         190
+5-Overripe               0           0          41            139         350
+
+--- 2. REMAINING SHELF LIFE & QUALITY REGRESSION ---
+  Base RSL MAE (Image Only):  2.69 days (R² = 0.6629, RMSE = 3.62d)
+  Temp-Conditioned RSL MAE:   1.71 days (R² = 0.8578)
+  Quality Score MAE:          8.62% (R² = 0.8688)
+  Degradation Index MAE:      8.62% (R² = 0.8688)
+
+--- 3. PRE-VISUAL EARLY DETECTION ACCURACY (STAGES 1 & 2) ---
+  (Produce appearing visually fresh & green to casual human inspection)
+  Pre-Visual Stage Accuracy:  76.22% (Within ±1: 99.58%)
+  Pre-Visual RSL MAE:         3.90 days
+  Average Advance Notice:     12.3 days before visual spoilage occurs
+
+--- 4. SUPPLY CHAIN SIMULATION: STATIC FIFO VS DYNAMIC FEFO ---
+  Test Lot Size:              2542 produce observations
+  Traditional FIFO Waste:     20.8% unmitigated shrink
+  Dynamic FEFO Waste:         12.2% residual shrink
+  Food Waste Mitigated:       41.7% REDUCTION IN FOOD WASTE
+========================================================================
+Loaded 14710 records with 38 features from D:\KalFresh_NorthSouth\data\avocado_features.parquet.
+Fruit-level split: 11936 train images (383 fruit) | 2774 test images (95 fruit)
+Loaded 14710 records with 38 features from D:\KalFresh_NorthSouth\data\avocado_features.parquet.
+Fruit-level split: 11936 train images (383 fruit) | 2774 test images (95 fruit)
+
+--- PIPELINE (predict()) VS RAW MODEL, HELD-OUT SPLIT ---
+  Images:                     2542
+  Raw model stage accuracy:   65.66%
+  predict() stage accuracy:   65.66%
+  predict() stage MAE:        0.372
+  predict() days-left MAE:    1.69 days

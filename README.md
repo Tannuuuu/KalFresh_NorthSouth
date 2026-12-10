@@ -98,7 +98,7 @@ As mesocarp cell walls break down, water transpires through exocarp lenticels, c
 
 ### 4. Spatial Necrosis & Decay Heterogeneity
 Ripening is rarely isotropic. Localized damage or early fungal micro-lesions create spatial browning before the overall fruit darkens:
-- **Surface Necrosis Fraction (`decay_pct`):** Measures percentage of foreground pixels crossing necrotic browning thresholds ($a^* > 132$ and $L^* < 85$).
+- **Surface Necrosis Fraction (`dark_skin_pct`):** Measures percentage of foreground pixels crossing necrotic browning thresholds ($a^* > 132$ and $L^* < 85$).
 - **Lightness Percentiles (`p10_l`, `p25_l`, `p90_a`):** Captures localized dark sunken depressions that mean values mask.
 - **Heterogeneity Index:** $(L^*_{\text{std}} \times a^*_{\text{std}}) / 100$ flags mottled, uneven ripening patterns.
 
@@ -191,7 +191,7 @@ All 38 extracted features are cached into Apache Parquet (`data/avocado_features
 | | `ndci` | $(R - G) / (R + G + 10^{-5})$ | Normalized Difference Chlorophyll / Carotenoid Index |
 | | `browning_ratio` | $\text{ExR} / (\text{ExG} + 0.5)$ | Senescence browning vs active chlorophyll balance |
 | | `color_decay_index` | $(a^* - 116.9) / (L^* + 10^{-5})$ | Normalized senescence progression velocity |
-| **Spatial Necrosis** | `decay_pct` | Fraction of pixels with $a^* > 132 \land L^* < 85$ | Percentage of exocarp exhibiting active necrosis/lesions |
+| **Spatial Necrosis** | `dark_skin_pct` | Fraction of pixels with $a^* > 132 \land L^* < 85$ | Percentage of exocarp exhibiting active necrosis/lesions |
 | | `p10_l`, `p25_l`, `p90_a` | 10th/25th percentile $L^*$ and 90th percentile $a^*$ | Detects early sunken necrotic spots on green peel |
 | | `heterogeneity_index` | $(L^*_{\text{std}} \times a^*_{\text{std}}) / 100$ | Quantifies mottled, patchy discoloration across surface |
 | **Micro-Texture** | `glcm_energy` | $\sum_{i,j} P(i,j)^2$ from GLCM at $d=1, \theta=0$ | Measures texture uniformity; drops as lenticels flatten |
@@ -390,7 +390,7 @@ Sell-by Window:    Medium - Sell before newer stock (FEFO priority)
   * excess_green_chlorophyll      : 0.178
   * excess_red_browning           : 0.099
   * browning_ratio                : 0.146
-  * surface_necrosis_decay_pct    : 0.6
+  * surface_necrosis_dark_skin_pct    : 0.6
   * texture_energy                : 0.2551
   * surface_roughness_laplacian   : 1092.6
 ====================================================================
@@ -409,7 +409,7 @@ Sell-by Window:    Medium - Sell before newer stock (FEFO priority)
   "early_warning_text": "Looks unripe, but forecast to reach end of shelf life within 5.6 days.",
   "quality_score_pct": 95.8,
   "internal_degradation_index_pct": 4.2,
-  "surface_decay_pct": 0.6,
+  "surface_dark_skin_pct": 0.6,
   "storage_analysis": {
     "current_conditions": {
       "temperature_c": 28.0,
@@ -431,7 +431,7 @@ Sell-by Window:    Medium - Sell before newer stock (FEFO priority)
     "excess_green_chlorophyll": 0.178,
     "excess_red_browning": 0.099,
     "browning_ratio": 0.146,
-    "surface_necrosis_decay_pct": 0.6,
+    "surface_necrosis_dark_skin_pct": 0.6,
     "texture_energy": 0.2551,
     "surface_roughness_laplacian": 1092.6
   }

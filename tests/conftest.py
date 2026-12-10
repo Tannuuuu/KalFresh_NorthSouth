@@ -17,16 +17,16 @@ def pytest_runtest_setup(item):
 
 @pytest.fixture(scope="session")
 def heldout_df():
-    from dataset import build_or_load_dataset, get_train_test_split
+    from dataset import build_or_load_dataset, get_train_test_split, labelled
 
     df = build_or_load_dataset()
-    _, test_df = get_train_test_split(df, test_ratio=config.TEST_RATIO, random_state=config.RANDOM_SEED)
-    return test_df
+    _, test_df = get_train_test_split(df)
+    return labelled(test_df)
 
 
 @pytest.fixture(scope="session")
 def heldout_image_path(heldout_df):
     row = heldout_df[heldout_df["Ripening Index Classification"] == 1].iloc[0]
-    from evaluate import image_path_for
+    from dataset import image_path_for
 
     return image_path_for(row["File Name"])

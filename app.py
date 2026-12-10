@@ -27,7 +27,7 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 
-from features import extract_features, generate_degradation_heatmap, segment_fruit, FEATURE_NAMES
+from features import generate_colour_change_map, FEATURE_NAMES
 from predict import predict
 from config import SELL_WINDOWS, STAGE_NAMES
 
@@ -450,6 +450,9 @@ def render_analysis_section(bundle, samples):
     # PREDICTION RESULTS DASHBOARD
     # =========================================================================
     res = st.session_state['prediction']
+    if "error" in res:
+        st.error(res["error"])
+        return
     curr_bgr = st.session_state['img_bgr']
     img_b64 = image_to_base64(curr_bgr)
     storage = res['storage_analysis']
@@ -597,7 +600,7 @@ def render_analysis_section(bundle, samples):
         with col_rgb:
             st.image(cv2.cvtColor(curr_bgr, cv2.COLOR_BGR2RGB), caption="Original photo", use_container_width=True)
         with col_heat:
-            heatmap = generate_degradation_heatmap(curr_bgr)
+            heatmap = generate_colour_change_map(curr_bgr, bundle['feature_refs'])
             st.image(heatmap, caption="Surface colour change relative to a fresh reference", use_container_width=True)
         st.html("""
         <div style="display:flex; justify-content:center; gap:20px; padding:8px 0; font-size:12px; color:#111827; font-weight:600;">
@@ -807,7 +810,7 @@ def render_about_section():
             <li><b>Colour statistics:</b> CIE L*a*b*, HSV and normalised RGB means and spreads.</li>
             <li><b>Colour indices:</b> Excess Green (ExG = 2G - R - B), Excess Red (ExR = 1.4R - G) and a green–red difference index (NDCI).</li>
             <li><b>Texture:</b> Gray-Level Co-occurrence Matrix (GLCM) contrast, energy and homogeneity, and Laplacian variance (fine texture).</li>
-            <li><b>Spread statistics:</b> 10th percentile lightness (p10_L), 90th percentile red–green value (p90_a), and the share of dark skin pixels (decay_pct).</li>
+            <li><b>Spread statistics:</b> 10th percentile lightness (p10_L), 90th percentile red–green value (p90_a), and the share of dark skin pixels (dark_skin_pct).</li>
         </ul>
 
         <h3 style="font-size:18px; font-weight:800; color:#1B4332; margin:22px 0 8px 0;">
