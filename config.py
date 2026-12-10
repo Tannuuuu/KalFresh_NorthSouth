@@ -89,3 +89,14 @@ COLOUR_MAP_ALPHA = 0.55        # overlay opacity on fruit pixels
 
 # Feature extraction run
 MAX_EXTRACTION_FAIL_FRAC = 0.01  # fail the dataset build above this share of failed images
+
+# Models (LightGBM). Hyperparameters unchanged from the original train.py.
+LGBM_STAGE_PARAMS = dict(learning_rate=0.06, num_leaves=35, max_depth=8, subsample=0.85,
+                         colsample_bytree=0.85, random_state=RANDOM_SEED, verbosity=-1)
+LGBM_RSL_PARAMS = dict(learning_rate=0.05, num_leaves=35, max_depth=8, subsample=0.85,
+                       colsample_bytree=0.85, random_state=RANDOM_SEED, verbosity=-1)
+LGBM_MAX_ESTIMATORS = 2000     # upper bound; early stopping picks the number used
+EARLY_STOPPING_ROUNDS = 50
+
+# Q10 sensitivity: ambient (Tam) temperatures tried in reports/q10_sensitivity.json
+Q10_SENSITIVITY_AMBIENT_C = [21.0, 22.0, 23.0, 24.0, 25.0]
