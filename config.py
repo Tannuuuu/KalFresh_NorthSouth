@@ -100,3 +100,18 @@ EARLY_STOPPING_ROUNDS = 50
 
 # Q10 sensitivity: ambient (Tam) temperatures tried in reports/q10_sensitivity.json
 Q10_SENSITIVITY_AMBIENT_C = [21.0, 22.0, 23.0, 24.0, 25.0]
+
+# Messages returned by predict() (shown verbatim in the app and CLI)
+ERR_NO_FRUIT = "Fruit not found in image"
+ERR_TEMP_RANGE = "Temperature must be between 0 and 50 °C."
+ERR_OOD = "This image is unlike the training photos (lighting, background or framing). No forecast given."
+WARN_HEAT = ("Above 40 °C is far outside the tested range (10–23 °C). This shelf-life estimate is unreliable "
+             "and the fruit may be heat-damaged. Move it to cool storage now.")
+WARN_CHILL = "Below 5 °C avocados can suffer chilling injury. This estimate does not account for cold damage."
+WARN_EXTRAPOLATED = "Temperature outside the tested range (10–23 °C); estimate is extrapolated."
+RECOMMEND_ALREADY_COLD = "Already at or below the recommended 10 °C."
+RECOMMEND_MOVE = ("Moving the fruit from {temp:.1f} °C to the recommended {rec:.1f} °C is estimated to add "
+                  "{gain:.1f} days of shelf life.")
+
+# Sample library in the app: photos per stage, drawn from held-out fruit
+SAMPLES_PER_STAGE = 2

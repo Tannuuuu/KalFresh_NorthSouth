@@ -1,25 +1,63 @@
 """
 predict.py - Run the trained models on one avocado photo.
 
-Given an image (file path or BGR array) and a storage temperature, returns the
-predicted ripening stage, days left until end of shelf life, the sell-by window
-and its action, and the image features used.
+predict(image, temperature_c, bundle) takes a file path or BGR/BGRA/grey array and a
+storage temperature (°C) and returns the predicted ripening stage, the days left until
+the end of shelf life at that temperature, the sell-by window and its action, a storage
+recommendation, warnings and a few image features - or {"error": "<message>"}.
+
+Days left at temperature T: max(0, pred_ref / Q10 ** ((T - T_REF_C) / 10)), where
+pred_ref is the model's prediction at the reference temperature and Q10 was fitted
+from the data (see train.py).
 """
 
+import argparse
+import json
 import os
 import sys
-import json
-import argparse
+
 import joblib
-import numpy as np
 import pandas as pd
 
-from config import EARLY_WARNING_DAYS, RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, T_REF_C
-from features import extract_features, FEATURE_NAMES
+from config import (
+    CHILLING_WARNING_C, DEFAULT_TEMPERATURE_C, EARLY_WARNING_DAYS, ERR_NO_FRUIT, ERR_OOD, ERR_TEMP_RANGE,
+    GROUP_TEMP_C, HEAT_WARNING_C, MODEL_PATH, OOD_MAX_FEATURES_OUT, RECOMMEND_ALREADY_COLD, RECOMMEND_MOVE,
+    RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, T_REF_C, TEMP_MAX_C, TEMP_MIN_C, VALIDATED_MAX_C,
+    VALIDATED_MIN_C, WARN_CHILL, WARN_EXTRAPOLATED, WARN_HEAT,
+)
+from features import FEATURE_NAMES, extract_features
 
-MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "model_bundle.joblib")
+# Output feature name -> internal feature name
+OUTPUT_FEATURES = {
+    "lightness_L": "l_mean",
+    "red_green_a": "a_mean",
+    "colour_distance_deltaE": "delta_e",
+    "excess_green_index": "exg",
+    "excess_red_index": "exr",
+    "dark_skin_pct": "dark_skin_pct",
+    "texture_energy": "glcm_energy",
+    "fine_texture_laplacian": "laplacian_var",
+}
 
-STAGE_METADATA = {stage: {"name": name} for stage, name in STAGE_NAMES.items()}
+_BUNDLE_CACHE = {}
+
+
+def check_bundle(bundle: dict) -> dict:
+    """Raise ValueError if the bundle was trained on different features than this code computes."""
+    if list(bundle.get("feature_names", [])) != list(FEATURE_NAMES):
+        raise ValueError(
+            "Model bundle feature names do not match features.FEATURE_NAMES; retrain with `python train.py`."
+        )
+    return bundle
+
+
+def load_bundle(path: str = MODEL_PATH) -> dict:
+    """Load the model bundle once per process (cached by path)."""
+    if path not in _BUNDLE_CACHE:
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"Trained model not found at {path}. Run `python train.py` first.")
+        _BUNDLE_CACHE[path] = check_bundle(joblib.load(path))
+    return _BUNDLE_CACHE[path]
 
 
 def sell_window(days_left: float) -> dict:
@@ -48,165 +86,140 @@ def shelf_life_at_temp(pred_ref: float, temp_c: float, q10: float, t_ref_c: floa
     return max(0.0, pred_ref / q10 ** ((temp_c - t_ref_c) / 10.0))
 
 
-def predict(
-    image_input,
-    model_bundle_path: str = MODEL_PATH,
-    temperature_c: float = 20.0,
-) -> dict:
-    """
-    Run the prediction pipeline on a single image (file path or numpy BGR array)
-    at the given storage temperature.
-    """
-    if not os.path.exists(model_bundle_path):
-        raise FileNotFoundError(
-            f"Trained model not found at {model_bundle_path}. Please run `python train.py` first."
-        )
+def temperature_warnings(temp_c: float) -> list:
+    """Warnings for temperatures outside the tested or safe range."""
+    warnings = []
+    if temp_c > HEAT_WARNING_C:
+        warnings.append(WARN_HEAT)
+    if temp_c < CHILLING_WARNING_C:
+        warnings.append(WARN_CHILL)
+    if not VALIDATED_MIN_C <= temp_c <= VALIDATED_MAX_C:
+        warnings.append(WARN_EXTRAPOLATED)
+    return warnings
 
-    bundle = joblib.load(model_bundle_path)
-    q10 = bundle['q10']
 
-    extracted = extract_features(image_input, bundle['feature_refs'])
+def count_out_of_range(features: dict, ranges: dict) -> int:
+    """Number of features outside the training percentile range."""
+    return sum(not (lo <= features[f] <= hi) for f, (lo, hi) in ranges.items())
+
+
+def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: dict = None,
+            normalise_colour: bool = True) -> dict:
+    """Run the pipeline on one image. Returns the result dict or {"error": message}."""
+    temperature_c = float(temperature_c)
+    if not TEMP_MIN_C <= temperature_c <= TEMP_MAX_C:
+        return {"error": ERR_TEMP_RANGE}
+    bundle = check_bundle(bundle) if bundle is not None else load_bundle()
+
+    extracted = extract_features(image_input, bundle["feature_refs"], normalise=normalise_colour)
     if not extracted["ok"]:
-        return {"error": "Fruit not found in image"}
-    feats_dict = extracted["features"]
-    feat_df = pd.DataFrame([feats_dict])[FEATURE_NAMES]
+        return {"error": ERR_NO_FRUIT}
+    feats = extracted["features"]
+    if count_out_of_range(feats, bundle["feature_ranges"]) > OOD_MAX_FEATURES_OUT:
+        return {"error": ERR_OOD}
 
-    pred_stage = int(bundle['stage_model'].predict(feat_df)[0])
-    pred_ref = float(bundle['rsl_ref_reg'].predict(feat_df)[0])
-    rec_temp = RECOMMENDED_STORAGE_C
+    feat_df = pd.DataFrame([feats])[FEATURE_NAMES]
+    stage = int(bundle["stage_model"].predict(feat_df)[0])
+    pred_ref = float(bundle["rsl_ref_reg"].predict(feat_df)[0])
+    q10, t_ref = bundle["q10"], bundle["t_ref_c"]
 
-    current_rsl = round(shelf_life_at_temp(pred_ref, temperature_c, q10), 1)
-    recommended_rsl = round(shelf_life_at_temp(pred_ref, rec_temp, q10), 1)
-    if temperature_c > rec_temp:
-        additional_days = round(max(0.0, recommended_rsl - current_rsl), 1)
-        recommendation_note = (
-            f"Moving the fruit from {temperature_c:.1f} °C to the recommended 10.0 °C "
-            f"is estimated to add {additional_days:.1f} days of shelf life."
-        )
+    days = shelf_life_at_temp(pred_ref, temperature_c, q10, t_ref)
+    days_rec = shelf_life_at_temp(pred_ref, RECOMMENDED_STORAGE_C, q10, t_ref)
+    if temperature_c > RECOMMENDED_STORAGE_C:
+        gain = days_rec - days
+        rec_text = RECOMMEND_MOVE.format(temp=temperature_c, rec=RECOMMENDED_STORAGE_C, gain=round(gain, 1))
     else:
-        additional_days = 0.0
-        recommendation_note = "Already at or below the recommended 10 °C."
+        gain = 0.0
+        rec_text = RECOMMEND_ALREADY_COLD
 
-    window = get_fefo_action(current_rsl)
-    warn_flag, warn_text = early_warning(pred_stage, current_rsl)
-
-    result = {
+    days_out = round(days, 1)
+    window = sell_window(days_out)
+    warn_flag, warn_text = early_warning(stage, days_out)
+    return {
         "image_path": image_input if isinstance(image_input, str) else "uploaded_image",
-        "ripening_stage": pred_stage,
-        "ripening_stage_name": STAGE_NAMES[pred_stage],
-        "days_left": current_rsl,
+        "ripening_stage": stage,
+        "ripening_stage_name": STAGE_NAMES[stage],
+        "days_left": days_out,
+        "temperature_c": round(temperature_c, 1),
+        "extrapolated": not VALIDATED_MIN_C <= temperature_c <= VALIDATED_MAX_C,
         "sell_window": window["window"],
         "action": window["action"],
         "early_warning": warn_flag,
         "early_warning_text": warn_text,
-        "warnings": list(extracted["warnings"]),
-        "storage_analysis": {
-            "current_conditions": {
-                "temperature_c": round(float(temperature_c), 1),
-                "estimated_rsl_days": current_rsl,
-                "is_out_of_dataset_range": bool(temperature_c < 10.0 or temperature_c > 23.0),
-                "range_explanation": (
-                    f"Current temperature ({temperature_c:.1f} °C) is outside the tested range (10–23 °C); "
-                    f"the estimate is extrapolated."
-                    if (temperature_c < 10.0 or temperature_c > 23.0) else
-                    "Current temperature is within the tested range (10–23 °C)."
-                )
-            },
-            "recommended_conditions": {
-                "temperature_c": rec_temp,
-                "estimated_rsl_days": recommended_rsl,
-                "additional_days_gained": additional_days,
-                "recommendation_summary": recommendation_note,
-            }
-        },
-        "cv_biomarkers": {
-            "cie_lightness_L": round(feats_dict['l_mean'], 1),
-            "cie_chromaticity_a": round(feats_dict['a_mean'], 1),
-            "delta_e_color_drift": round(feats_dict['delta_e'], 1),
-            "excess_green_chlorophyll": round(feats_dict['exg'], 3),
-            "excess_red_browning": round(feats_dict['exr'], 3),
-            "browning_ratio": round(feats_dict['browning_ratio'], 3),
-            "dark_skin_pct": round(feats_dict['dark_skin_pct'], 1),
-            "texture_energy": round(feats_dict['glcm_energy'], 4),
-            "surface_roughness_laplacian": round(feats_dict['laplacian_var'], 1)
-        }
+        "recommended_storage_c": RECOMMENDED_STORAGE_C,
+        "days_at_recommended": round(days_rec, 1),
+        "days_gained": round(gain, 1),
+        "recommendation_text": rec_text,
+        "warnings": temperature_warnings(temperature_c) + list(extracted["warnings"]),
+        "features": {out: round(float(feats[src]), 3) for out, src in OUTPUT_FEATURES.items()},
     }
-    return result
+
+
+def _dataset_image(file_name: str) -> str:
+    from dataset import image_path_for
+
+    path = image_path_for(file_name)
+    if not os.path.exists(path):
+        sys.exit(f"Error: no dataset image named {file_name}")
+    return path
+
+
+def _sample_image(sample: int, group: str) -> str:
+    from dataset import IMAGE_DIR
+
+    tag = f"_{sample:03d}_"
+    files = sorted(f for f in os.listdir(IMAGE_DIR) if f.startswith(f"{group}_") and tag in f and f.endswith(".jpg"))
+    if not files:
+        sys.exit(f"Error: no images for sample {sample} in group {group}")
+    return os.path.join(IMAGE_DIR, files[0])
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Predict avocado ripening stage and days of shelf life left from a photo"
-    )
-    parser.add_argument("--image", type=str, help="Path to input produce image")
-    parser.add_argument("--sample", type=int, help="Sample avocado ID from dataset to test")
-    parser.add_argument("--temp", type=float, default=20.0, help="Current storage temperature in °C")
-    parser.add_argument("--json", action="store_true", help="Output results in raw JSON format")
+    parser = argparse.ArgumentParser(description="Predict avocado ripening stage and days of shelf life left")
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--image", type=str, help="Path to an avocado photo")
+    src.add_argument("--sample", type=int, help="Dataset fruit number (needs --group)")
+    src.add_argument("--file", type=str, help="Dataset `File Name`, e.g. T20_d01_001_a_1 (exact match)")
+    parser.add_argument("--group", choices=sorted(GROUP_TEMP_C), help="Storage group for --sample")
+    parser.add_argument("--temp", type=float, default=DEFAULT_TEMPERATURE_C, help="Storage temperature in °C")
+    parser.add_argument("--json", action="store_true", help="Print the raw JSON result")
     args = parser.parse_args()
 
-    image_path = args.image
-
-    if image_path is None and args.sample is not None:
-        dataset_dir = os.path.join(os.path.dirname(__file__), "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset")
-        files = [f for f in os.listdir(dataset_dir) if f"_{args.sample:03d}_" in f and f.endswith(".jpg")]
-        if not files:
-            print(f"Error: No images found for sample {args.sample}")
-            sys.exit(1)
-        image_path = os.path.join(dataset_dir, sorted(files)[0])
-        print(f"Testing sample {args.sample}: using image {image_path}")
-
-    if image_path is None:
-        dataset_dir = os.path.join(os.path.dirname(__file__), "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset")
-        if os.path.exists(dataset_dir):
-            files = [f for f in os.listdir(dataset_dir) if f.endswith(".jpg")]
-            if files:
-                image_path = os.path.join(dataset_dir, sorted(files)[0])
-                print(f"No image specified. Using default sample image:\n  {image_path}\n")
-        else:
-            test_dir = os.path.join(os.path.dirname(__file__), "give_as_inputs_to_test")
-            if os.path.exists(test_dir):
-                files = [f for f in os.listdir(test_dir) if f.lower().endswith((".jpg", ".jpeg", ".png"))]
-                if files:
-                    image_path = os.path.join(test_dir, sorted(files)[0])
-                    print(f"No image specified. Using default sample image:\n  {image_path}\n")
-
-    if not image_path or not os.path.exists(image_path):
-        print("Error: Please provide a valid image path via --image <path>.")
-        sys.exit(1)
+    if args.sample is not None:
+        if args.group is None:
+            parser.error("--sample requires --group {T10,T20,Tam}")
+        image_path = _sample_image(args.sample, args.group)
+    elif args.file is not None:
+        image_path = _dataset_image(args.file)
+    else:
+        image_path = args.image
+        if not os.path.exists(image_path):
+            sys.exit(f"Error: image not found: {image_path}")
 
     res = predict(image_path, temperature_c=args.temp)
-    if "error" in res:
-        print(f"Error: {res['error']}")
-        sys.exit(1)
-
     if args.json:
-        print(json.dumps(res, indent=2))
-        return
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        sys.exit(1 if "error" in res else 0)
+    if "error" in res:
+        sys.exit(f"Error: {res['error']}")
 
+    for w in res["warnings"]:
+        print(f"WARNING: {w}")
     print("=" * 68)
     print(" AVOCADO RIPENING AND SHELF-LIFE REPORT")
     print("=" * 68)
-    for w in res['warnings']:
-        print(f"WARNING: {w}")
     print(f"Image:             {os.path.basename(res['image_path'])}")
-    print(f"Ripening Stage:    Stage {res['ripening_stage']} - {res['ripening_stage_name']}")
-    print(f"Days Left:         {res['days_left']} days (at {args.temp} °C)")
-    print(f"Sell-by Window:    {res['sell_window']} - {res['action']}")
-    if res['early_warning']:
-        print(f"Early Warning:     {res['early_warning_text']}")
+    print(f"Ripening stage:    Stage {res['ripening_stage']} - {res['ripening_stage_name']}")
+    print(f"Days left:         {res['days_left']} days at {res['temperature_c']} °C")
+    print(f"Sell-by window:    {res['sell_window']} - {res['action']}")
+    if res["early_warning"]:
+        print(f"Early warning:     {res['early_warning_text']}")
     print("-" * 68)
-    print(" STORAGE RECOMMENDATION:")
-    sa = res['storage_analysis']
-    curr = sa['current_conditions']
-    rec = sa['recommended_conditions']
-    print(f"  Current Storage:     {curr['temperature_c']} °C -> {curr['estimated_rsl_days']} days left")
-    print(f"  Recommended Storage: {rec['temperature_c']} °C -> {rec['estimated_rsl_days']} days left")
-    print(f"  Days Gained:         +{rec['additional_days_gained']}")
-    print(f"  Note:                {rec['recommendation_summary']}")
+    print(f"At {res['recommended_storage_c']} °C:          {res['days_at_recommended']} days (+{res['days_gained']})")
+    print(f"Recommendation:    {res['recommendation_text']}")
     print("-" * 68)
-    print(" IMAGE FEATURES:")
-    for k, v in res['cv_biomarkers'].items():
-        print(f"  * {k:<30}: {v}")
+    for k, v in res["features"].items():
+        print(f"  {k:<24}: {v}")
     print("=" * 68)
 
 

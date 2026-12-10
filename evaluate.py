@@ -56,15 +56,12 @@ def evaluate_system() -> dict:
     return {"stage_accuracy": float(np.mean(pred == y)), "days_left_mae": float(np.mean(np.abs(err)))}
 
 
-def _stage_and_days(res: dict) -> tuple:
-    """Read the predicted stage and days left from a predict() result."""
-    return res["ripening_stage"], res["days_left"]
-
-
 def evaluate_pipeline(rows: pd.DataFrame = None, bundle: dict = None, n_jobs: int = 8) -> dict:
     """
     Run predict() on every row exactly as the app does (image + storage-group temperature).
-    Returns n_images, stage_accuracy, stage_mae, days_left_mae and a per-image DataFrame.
+    Photos predict() refuses (error result) are counted in n_rejected; metrics use the rest.
+    Returns n_images, n_answered, n_rejected, stage_accuracy, stage_mae, days_left_mae,
+    days_left_rmse and a per-image DataFrame.
     """
     from predict import predict
 
@@ -72,33 +69,42 @@ def evaluate_pipeline(rows: pd.DataFrame = None, bundle: dict = None, n_jobs: in
         rows = heldout()
 
     def _run(row):
-        res = predict(image_path_for(row["File Name"]), temperature_c=GROUP_TEMP_C[row["Storage Group"]])
-        stage, days = _stage_and_days(res)
+        res = predict(image_path_for(row["File Name"]), temperature_c=GROUP_TEMP_C[row["Storage Group"]],
+                      bundle=bundle)
+        ok = "error" not in res
         return {
             "File Name": row["File Name"],
+            "Sample": row["Sample"],
+            "Storage Group": row["Storage Group"],
+            "Day of Experiment": row["Day of Experiment"],
             "true_stage": int(row["Ripening Index Classification"]),
-            "pred_stage": int(stage),
+            "pred_stage": res["ripening_stage"] if ok else np.nan,
             "true_days": float(row["RSL"]),
-            "pred_days": float(days),
+            "pred_days": res["days_left"] if ok else np.nan,
+            "error": res.get("error"),
         }
 
     records = [r for _, r in rows.iterrows()]
     with ThreadPoolExecutor(max_workers=n_jobs) as ex:
         per_image = pd.DataFrame(list(ex.map(_run, records)))
-
+    ans = per_image[per_image["error"].isna()]
+    err = ans["pred_days"] - ans["true_days"]
     return {
         "n_images": len(per_image),
-        "stage_accuracy": float((per_image["pred_stage"] == per_image["true_stage"]).mean()),
-        "stage_mae": float((per_image["pred_stage"] - per_image["true_stage"]).abs().mean()),
-        "days_left_mae": float((per_image["pred_days"] - per_image["true_days"]).abs().mean()),
+        "n_answered": len(ans),
+        "n_rejected": int(per_image["error"].notna().sum()),
+        "stage_accuracy": float((ans["pred_stage"] == ans["true_stage"]).mean()) if len(ans) else float("nan"),
+        "stage_mae": float((ans["pred_stage"] - ans["true_stage"]).abs().mean()) if len(ans) else float("nan"),
+        "days_left_mae": float(err.abs().mean()) if len(ans) else float("nan"),
+        "days_left_rmse": float(np.sqrt((err ** 2).mean())) if len(ans) else float("nan"),
         "per_image": per_image,
     }
 
 
-def evaluate_raw(bundle: dict = None) -> dict:
-    """Stage accuracy of the stage model on cached held-out features, without predict()."""
+def evaluate_raw(bundle: dict = None, rows: pd.DataFrame = None) -> dict:
+    """Stage accuracy of the stage model on cached features (default: held-out), without predict()."""
     bundle = bundle or joblib.load(MODEL_PATH)
-    test_df = heldout()
+    test_df = heldout() if rows is None else rows
     pred = bundle['stage_model'].predict(test_df[FEATURE_NAMES])
     y = test_df['Ripening Index Classification'].to_numpy()
     return {
@@ -109,16 +115,20 @@ def evaluate_raw(bundle: dict = None) -> dict:
 
 
 def print_pipeline_summary() -> dict:
-    """Print raw-model vs full-pipeline stage accuracy on the held-out split."""
-    raw = evaluate_raw()
-    pipe = evaluate_pipeline()
+    """Print full-pipeline vs raw-model stage accuracy on the same answered held-out photos."""
+    test_df = heldout()
+    pipe = evaluate_pipeline(test_df)
+    answered = set(pipe["per_image"].loc[pipe["per_image"]["error"].isna(), "File Name"])
+    raw = evaluate_raw(rows=test_df[test_df["File Name"].isin(answered)])
+    raw_all = evaluate_raw(rows=test_df)
     print("\n--- PIPELINE (predict()) VS RAW MODEL, HELD-OUT SPLIT ---")
-    print(f"  Images:                     {pipe['n_images']}")
-    print(f"  Raw model stage accuracy:   {raw['stage_accuracy'] * 100:.2f}%")
+    print(f"  Images:                     {pipe['n_images']} ({pipe['n_rejected']} refused by predict())")
+    print(f"  Raw model stage accuracy:   {raw['stage_accuracy'] * 100:.2f}% (same {raw['n_images']} photos)")
     print(f"  predict() stage accuracy:   {pipe['stage_accuracy'] * 100:.2f}%")
+    print(f"  Raw model, all photos:      {raw_all['stage_accuracy'] * 100:.2f}%")
     print(f"  predict() stage MAE:        {pipe['stage_mae']:.3f}")
     print(f"  predict() days-left MAE:    {pipe['days_left_mae']:.2f} days")
-    return {"raw": raw, "pipeline": {k: v for k, v in pipe.items() if k != "per_image"}}
+    return {"raw": raw, "raw_all": raw_all, "pipeline": {k: v for k, v in pipe.items() if k != "per_image"}}
 
 
 if __name__ == "__main__":
