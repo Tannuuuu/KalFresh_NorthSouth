@@ -14,7 +14,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from config import EARLY_WARNING_DAYS, RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES
+from config import EARLY_WARNING_DAYS, RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, T_REF_C
 from features import extract_features, FEATURE_NAMES
 
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "model_bundle.joblib")
@@ -43,6 +43,11 @@ def early_warning(stage: int, days_left: float) -> tuple:
     return flag, text
 
 
+def shelf_life_at_temp(pred_ref: float, temp_c: float, q10: float, t_ref_c: float = T_REF_C) -> float:
+    """Days left at temp_c from the prediction at the reference temperature (unrounded)."""
+    return max(0.0, pred_ref / q10 ** ((temp_c - t_ref_c) / 10.0))
+
+
 def predict(
     image_input,
     model_bundle_path: str = MODEL_PATH,
@@ -58,11 +63,7 @@ def predict(
         )
 
     bundle = joblib.load(model_bundle_path)
-    stage_clf = bundle['stage_clf']
-    rsl_reg = bundle['rsl_reg']
-    temp_rsl_reg = bundle.get('temp_rsl_reg', None)
-    deg_reg = bundle['deg_reg']
-    quality_reg = bundle.get('quality_reg', None)
+    q10 = bundle['q10']
 
     extracted = extract_features(image_input, bundle['feature_refs'])
     if not extracted["ok"]:
@@ -70,60 +71,21 @@ def predict(
     feats_dict = extracted["features"]
     feat_df = pd.DataFrame([feats_dict])[FEATURE_NAMES]
 
-    pred_stage = int(stage_clf.predict(feat_df)[0])
-    pred_rsl = float(np.clip(rsl_reg.predict(feat_df)[0], 0.0, None))
-    pred_deg = float(np.clip(deg_reg.predict(feat_df)[0], 0.0, 100.0))
-    if quality_reg is not None:
-        pred_qual = float(np.clip(quality_reg.predict(feat_df)[0], 0.0, 100.0))
-    else:
-        pred_qual = float(np.clip(100.0 - pred_deg, 0.0, 100.0))
-
-    is_overripe = (pred_stage == 5) or (pred_qual <= 10.0)
+    pred_stage = int(bundle['stage_model'].predict(feat_df)[0])
+    pred_ref = float(bundle['rsl_ref_reg'].predict(feat_df)[0])
     rec_temp = RECOMMENDED_STORAGE_C
 
-    if is_overripe:
-        current_rsl = 0.0
-        recommended_rsl = 0.0
-        additional_days = 0.0
+    current_rsl = round(shelf_life_at_temp(pred_ref, temperature_c, q10), 1)
+    recommended_rsl = round(shelf_life_at_temp(pred_ref, rec_temp, q10), 1)
+    if temperature_c > rec_temp:
+        additional_days = round(max(0.0, recommended_rsl - current_rsl), 1)
         recommendation_note = (
-            "Predicted overripe (Stage 5). Cold storage will not add shelf life."
+            f"Moving the fruit from {temperature_c:.1f} °C to the recommended 10.0 °C "
+            f"is estimated to add {additional_days:.1f} days of shelf life."
         )
     else:
-        if temp_rsl_reg is not None:
-            feat_rec = feat_df.copy()
-            feat_rec['storage_temp'] = rec_temp
-            recommended_rsl = float(np.clip(temp_rsl_reg.predict(feat_rec)[0], 0.0, None))
-
-            feat_curr = feat_df.copy()
-            clamped_temp = float(np.clip(temperature_c, 10.0, 23.0))
-            feat_curr['storage_temp'] = clamped_temp
-            base_temp_rsl = float(np.clip(temp_rsl_reg.predict(feat_curr)[0], 0.0, None))
-
-            if temperature_c > 23.0:
-                q10_factor = 2.0 ** ((temperature_c - 23.0) / 10.0)
-                current_rsl = max(0.5, base_temp_rsl / q10_factor)
-            elif temperature_c < 10.0:
-                current_rsl = base_temp_rsl * 1.10
-            else:
-                current_rsl = base_temp_rsl
-        else:
-            current_rsl = pred_rsl * (2.0 ** (-(temperature_c - 15.0) / 10.0))
-            recommended_rsl = pred_rsl * (2.0 ** (-(rec_temp - 15.0) / 10.0))
-
-        current_rsl = round(float(np.clip(current_rsl, 0.0, 25.0)), 1)
-        recommended_rsl = round(float(np.clip(recommended_rsl, current_rsl, 25.0)), 1)
-        additional_days = round(max(0.0, recommended_rsl - current_rsl), 1)
-
-        if temperature_c <= 10.5:
-            recommendation_note = "Already at or below the recommended 10 °C."
-            additional_days = 0.0
-        elif additional_days > 0:
-            recommendation_note = (
-                f"Moving the fruit from {temperature_c:.1f} °C to the recommended 10.0 °C "
-                f"is estimated to add {additional_days:.1f} days of shelf life."
-            )
-        else:
-            recommendation_note = "No additional shelf life is expected from cooler storage."
+        additional_days = 0.0
+        recommendation_note = "Already at or below the recommended 10 °C."
 
     window = get_fefo_action(current_rsl)
     warn_flag, warn_text = early_warning(pred_stage, current_rsl)
@@ -137,8 +99,6 @@ def predict(
         "action": window["action"],
         "early_warning": warn_flag,
         "early_warning_text": warn_text,
-        "quality_score_pct": round(pred_qual, 1),
-        "internal_degradation_index_pct": round(pred_deg, 1),
         "warnings": list(extracted["warnings"]),
         "storage_analysis": {
             "current_conditions": {

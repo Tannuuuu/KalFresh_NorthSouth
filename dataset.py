@@ -1,7 +1,8 @@
 """
 dataset.py - Build the feature table from the Hass avocado photo dataset.
 
-- Reads the dataset's Excel sheet and computes shelf-life targets per photo.
+- Reads the dataset's Excel sheet and computes shelf-life targets per photo
+  (end of shelf life = first day at Stage >= END_OF_LIFE_STAGE).
 - Splits fruit (`Sample`) into train/test once, over all fruit in the sheet.
 - Builds colour references from training photos only (background colour, Stage 1
   CIELAB mean, per-pixel ΔE scale) and saves them to data/feature_refs.json.
@@ -20,8 +21,8 @@ import numpy as np
 import pandas as pd
 
 from config import (
-    COLOUR_MAP_PCT, DELTA_E_HIST_BIN, DELTA_E_HIST_MAX, MAX_EXTRACTION_FAIL_FRAC,
-    RANDOM_SEED, STAGE_NAMES, TEST_RATIO,
+    COLOUR_MAP_PCT, DELTA_E_HIST_BIN, DELTA_E_HIST_MAX, END_OF_LIFE_STAGE, GROUP_TEMP_C,
+    MAX_EXTRACTION_FAIL_FRAC, RANDOM_SEED, STAGE_NAMES, TEST_RATIO,
 )
 from features import (
     FEATURE_NAMES, background_is_neutral, compute_features, load_image, measure_background,
@@ -44,38 +45,46 @@ def image_path_for(file_name: str) -> str:
     return os.path.join(IMAGE_DIR, f"{file_name}.jpg")
 
 
+TARGET_COLUMNS = ["Onset_Day_5", "End_Of_Life_Day", "RSL", "storage_temp",
+                  "Degradation_Index", "Quality_Score", "Quality_Grade"]
+
+
+def add_targets(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    End_Of_Life_Day = first day the fruit was seen at Stage >= END_OF_LIFE_STAGE.
+    RSL = max(0, End_Of_Life_Day - Day of Experiment); NaN for censored fruit (never
+    reached that stage). storage_temp = the storage group's temperature.
+    """
+    df = df.drop(columns=[c for c in TARGET_COLUMNS if c in df.columns])
+    eol = (
+        df[df['Ripening Index Classification'] >= END_OF_LIFE_STAGE]
+        .groupby('Sample')['Day of Experiment'].min()
+        .rename('End_Of_Life_Day')
+    )
+    df = df.merge(eol, left_on='Sample', right_index=True, how='left')
+    df['RSL'] = (df['End_Of_Life_Day'] - df['Day of Experiment']).clip(lower=0)
+    df['storage_temp'] = df['Storage Group'].map(GROUP_TEMP_C)
+    return df
+
+
+def censored_counts(df: pd.DataFrame) -> dict:
+    """Number of fruit per storage group that never reached END_OF_LIFE_STAGE."""
+    fruit = df.drop_duplicates('Sample')
+    cens = fruit[fruit['End_Of_Life_Day'].isna()].groupby('Storage Group')['Sample'].nunique()
+    return {g: int(cens.get(g, 0)) for g in GROUP_TEMP_C}
+
+
 def compute_ground_truth_rsl(excel_path: str = EXCEL_PATH) -> pd.DataFrame:
-    """
-    One row per photo on disk. RSL = days until the fruit first reached Stage 5;
-    NaN for fruit never seen at Stage 5 (excluded from training by `labelled`).
-    """
+    """One row per photo on disk, with targets from add_targets."""
     if not os.path.exists(excel_path):
         raise FileNotFoundError(f"Excel metadata not found at {excel_path}")
-
     df = pd.read_excel(excel_path)
     df['File Name'] = df['File Name'].astype(str).str.strip()
     df['Storage Group'] = df['Storage Group'].astype(str).str.strip()
-
-    onset = (
-        df[df['Ripening Index Classification'] == 5]
-        .groupby('Sample')['Day of Experiment'].min()
-        .rename('Onset_Day_5')
-    )
-    df = df.merge(onset, left_on='Sample', right_index=True, how='left')
-    df['RSL'] = (df['Onset_Day_5'] - df['Day of Experiment']).clip(lower=0)
-
+    df = add_targets(df)
     df['image_path'] = df['File Name'].apply(lambda fn: os.path.relpath(image_path_for(fn), DATASET_ROOT))
     df = df[df['File Name'].apply(lambda fn: os.path.exists(image_path_for(fn)))].reset_index(drop=True)
     df['Stage_Label'] = df['Ripening Index Classification'].map(STAGE_NAMES)
-
-    has_onset = df['Onset_Day_5'].notna()
-    df['Degradation_Index'] = np.where(
-        has_onset & (df['Onset_Day_5'] > 0),
-        (df['Day of Experiment'] / df['Onset_Day_5'] * 100.0).clip(upper=100.0),
-        100.0,
-    ).round(1)
-    df.loc[~has_onset, 'Degradation_Index'] = np.nan
-    df['Quality_Score'] = (100.0 - df['Degradation_Index']).clip(lower=0.0, upper=100.0).round(1)
     return df
 
 
@@ -179,7 +188,7 @@ def build_or_load_dataset(force_recompute: bool = False) -> pd.DataFrame:
     """Load the cached feature table, or build it (references + extraction) and cache it."""
     os.makedirs(CACHE_DIR, exist_ok=True)
     if not force_recompute and os.path.exists(CACHE_FILE):
-        df = pd.read_parquet(CACHE_FILE)
+        df = add_targets(pd.read_parquet(CACHE_FILE))
         print(f"Loaded {len(df)} records with {len(FEATURE_NAMES)} features from {CACHE_FILE}.")
         return df
 
