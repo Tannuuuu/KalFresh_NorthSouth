@@ -1,7 +1,7 @@
 """
 features.py - Computer Vision Feature Extraction for Pre-Visual Food Degradation & Produce Quality
 
-Extracts spectral, colorimetric, and micro-textural features from produce images:
+Extracts colour and texture features from produce images:
 - Adaptive Foreground Segmentation: Otsu thresholding + morphology + contour verification
 - Color Spaces: Calibrated CIE L*a*b*, HSV, Normalized RGB
 - Chlorophyll & Senescence Pigment Indices (Excess Green, Excess Red, NDCI, Browning Ratio)

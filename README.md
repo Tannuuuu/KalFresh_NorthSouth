@@ -39,10 +39,10 @@ Globally, **one-third of all food produced is wasted annually**, with post-harve
 Traditional retail grocery and supply-chain logistics manage produce using outdated methods:
 - **First-In, First-Out (FIFO):** Dispatches stock based strictly on warehouse arrival date, completely blind to individual specimen ripening kinetics and transit temperature histories.
 - **Static "Best-Before" Dates:** Discards perfectly edible produce or permits premature shelf rot due to arbitrary static expiry estimates.
-- **Manual Human Visual Inspection:** Human graders and standard threshold RGB cameras only identify spoilage when produce reaches **Stage 5 (Senescence / Overripe Decay)**.
+- **Manual Human Visual Inspection:** Human inspectors and standard threshold RGB cameras only identify spoilage when produce reaches **Stage 5 (Senescence / Overripe Decay)**.
 
 ### The Biological "Pre-Visual" Dilemma
-Produce breaks down from the inside out. Pectolytic enzyme activity (polygalacturonase, pectin methylesterase) degrades middle lamella cell walls, internal moisture migrates, and chlorophyll pigment converts into pheophytin **days before visible mold, slime, or necrotic browning appears on the exocarp**. By the time a human inspector detects rot, the produce is already unsellable and must be landfilled.
+Produce breaks down from the inside out. Pectolytic enzyme activity (polygalacturonase, pectin methylesterase) breaks down middle lamella cell walls, internal moisture migrates, and chlorophyll pigment converts into pheophytin **days before visible mold, slime, or necrotic browning appears on the exocarp**. By the time a human inspector detects rot, the produce is already unsellable and must be landfilled.
 
 ```
 +----------------------------------------------------------------------------------------------------+
@@ -60,12 +60,12 @@ Produce breaks down from the inside out. Pectolytic enzyme activity (polygalactu
 
 ### The KalFresh Solution
 **KalFresh** bridges this critical gap by extracting **38 computer-vision biomarkers** (perceptual CIE $L^*a^*b^*$ drift, chlorophyll-to-anthocyanin ratios, GLCM texture energy, and spatial necrosis) combined with a **5-head LightGBM machine learning architecture**. It calculates:
-1. **Commercial Produce Quality Grade:** Grade A (Premium), Grade B (Standard), Grade C (Markdown), or Reject.
+1. **Ripening Stage and Sell-by Window:** predicted stage (1–5) and a sell-by window (Long, Medium, Short, Expired) with one action.
 2. **Produce Quality Score ($0\text{--}100\%$):** Continuous freshness rating.
 3. **Internal Degradation Index ($0\text{--}100\%$):** Pre-visual cellular senescence percentage.
-4. **Remaining Shelf Life (RSL in Days):** Dynamically conditioned on ambient storage temperature ($^\circ\text{C}$) and relative humidity ($\%$).
-5. **Storage Optimization & Days Gained:** Quantifies additional shelf life gained by switching to recommended cold-chain conditions ($10^\circ\text{C}, 85\%\text{ RH}$).
-6. **Dynamic FEFO Inventory Directives:** Real-time routing directives (pricing discounts, deli conversions, anaerobic bio-diversion).
+4. **Remaining Shelf Life (RSL in Days):** Dynamically conditioned on ambient storage temperature ($^\circ\text{C}$).
+5. **Storage Optimization & Days Gained:** Quantifies additional shelf life gained by switching to recommended cold-chain conditions ($10^\circ\text{C}$).
+6. **FEFO Sell-by Windows:** Long (> 7 days): normal stock · Medium (3–7): sell before newer stock · Short (1–3): sell now or use in prepared food · Expired (< 1): remove from sale.
 
 ---
 
@@ -91,7 +91,7 @@ In an 8-bit digital color space, standard RGB channels conflate illumination int
   $$\text{CDI} = \frac{a^* - 116.9}{L^* + 10^{-5}}$$
 
 ### 3. Micro-Texture & Surface Roughness (GLCM)
-As mesocarp cell walls break down, water transpires through exocarp lenticels, causing exocarp nodulation to flatten and lenticel micro-textures to degrade:
+As mesocarp cell walls break down, water transpires through exocarp lenticels, causing exocarp nodulation to flatten and lenticel micro-textures to break down:
 - **GLCM Energy (Uniformity):** Measures textural homogeneity across spatial pixel pairs at $0^\circ$ and distance $d=1$. High in Stage 1 ($0.2551$), dropping monotonically as surface discolors.
 - **GLCM Contrast & Homogeneity:** Captures local contrast variation of peel nodules.
 - **Laplacian Variance:** Computes the second spatial derivative $\nabla^2 I$ to measure high-frequency micro-wrinkling and peel turgidity loss.
@@ -150,10 +150,10 @@ Ripening is rarely isotropic. Localized damage or early fungal micro-lesions cre
                                       ▼
              ┌─────────────────────────────────────────────────┐
              │      Dynamic FEFO Supply Chain Decision Engine  │
-             │  * Commercial Quality Grade (A, B, C, Reject)   │
-             │  * Storage Recommendation (Target: 10°C, 85% RH)│
+             │  * Sell-by Window (Long/Medium/Short/Expired)   │
+             │  * Storage Recommendation (Target: 10°C)        │
              │  * Days Gained Calculation (+Δ Days)            │
-             │  * Dynamic Markdown & Logistics Routing Actions │
+             │  * One action per sell-by window                │
              └─────────────────────────────────────────────────┘
                                       │
                     ┌─────────────────┴─────────────────┐
@@ -226,12 +226,6 @@ $$\text{Quality Score}_{i,t} = \max\left(0.0, \min\left(100.0, 100.0 - \text{Deg
 - **Stage 3 (Firm-Ripe):** Early edible stage; firmness $30\text{--}60\text{ N}$. Moderate yielding to thumb pressure.
 - **Stage 4 (Optimal Ripe):** Ready-to-eat organoleptic peak; firmness $10\text{--}30\text{ N}$. Rich flavor, yielding exocarp.
 - **Stage 5 (Overripe / Decay):** Senescent; firmness $< 10\text{ N}$. Vascular browning, rancid off-flavors, necrotic peel lesions.
-
-### 5. Commercial Produce Quality Grades
-- **Grade A (Premium Fresh):** Quality $> 70\%$ and $\text{RSL} > 5\text{ days}$. Full retail display value.
-- **Grade B (Standard Retail):** Quality $45\%\text{--}70\%$ and $\text{RSL} \in [3, 5]\text{ days}$. Prime consumption window.
-- **Grade C (Markdown / Kitchen Repurpose):** Quality $25\%\text{--}45\%$ and $\text{RSL} \in [1, 2]\text{ days}$. High risk of shrink within 48h.
-- **Reject (Decommission / Bio-Divert):** Quality $< 25\%$ or $\text{RSL} \le 0.5\text{ days}$ or Surface Necrosis $> 35\%$. Immediate bio-diversion.
 
 ---
 
@@ -311,23 +305,21 @@ $$\text{RSL}_{\text{extrapolated}} = \frac{\text{RSL}_{\text{ambient}}}{\text{De
 
 ### 3. Recommended Storage Target & Days Gained
 - **Temperature Target:** $10.0^\circ\text{C}$ (validated cold-storage trial baseline).
-- **Humidity Target:** $85.0\%\text{ RH}$ (commercial post-harvest guideline).
 - **Potential Benefit ($\Delta \text{ Days Gained}$):**
   $$\Delta \text{ Days} = \max\left(0, \text{RSL}_{\text{recommended}} - \text{RSL}_{\text{current}}\right)$$
-- **Scientific Disclosure on Humidity:** Relative humidity ($85\%\text{ RH}$) is a recognized post-harvest commercial standard that minimizes fruit transpiration and moisture shriveling. In the dataset metadata, humidity was maintained consistently per temperature regime; thus, humidity serves as a best-practice guideline rather than an independently varied model regression parameter.
 
 ---
 
 ## 8. Dynamic FEFO Inventory Routing Policy
 
-Rather than static expiry dates, KalFresh translates predictions into actionable supply chain routing directives:
+KalFresh maps the predicted days left to a sell-by window; the window alone decides the action:
 
-| Quality Grade | Predicted RSL | Stage | Action Tier | Dynamic Pricing | Physical Logistics Directive | Execution SLA |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Grade A (Premium)** | **> 5.0 Days** | 1 – 2 | **Standard Retail Inventory** | 0% Discount | Standard shelf display / cold-storage holding | Low (> 5 days) |
-| **Grade B (Standard)** | **3.0 – 5.0 Days** | 3 | **Priority Sale (FEFO Priority)** | 15% Incentive | Move to eye-level front-of-store promotional islands | Moderate (3–5 days) |
-| **Grade C (Markdown)** | **1.0 – 2.0 Days** | 4 | **Critical Shelf-Life (Flash Sale)** | 30% – 50% Off | Route immediately to in-store kitchen (guacamole / deli) | Urgent (24–48 hours) |
-| **Reject (Bio-Divert)** | **< 1.0 Day** | 5 | **Decommission / Bio-Divert** | 100% Write-Off | Divert to anaerobic composting to prevent fungal transmission | Immediate (< 12 hours) |
+| Sell-by Window | Days Left | Action |
+| :--- | :--- | :--- |
+| **Long** | > 7 | Normal stock |
+| **Medium** | 3 – 7 | Sell before newer stock (FEFO priority) |
+| **Short** | 1 – 3 | Sell now or use in prepared food |
+| **Expired** | < 1 | Remove from sale |
 
 ---
 
@@ -339,9 +331,9 @@ The web dashboard (`app.py`) provides a clean interface for inventory managers a
 - **Avocado Freshness Report Card:**
   - $104\times104\text{px}$ rounded produce image thumbnail with smooth aspect ratio fitting.
   - Header with title, subtitle, and green pill badge (*"Illustrative prediction"*).
-  - Prominent dual-metric layout: **Freshness (%)** in green and **Days remaining (days)** under current microclimates.
-  - "Your current storage conditions" breakdown (Temperature & Relative Humidity).
-  - "Recommended storage conditions" target cards ($10^\circ\text{C}$ and $85\%\text{ RH}$) with custom SVG icons.
+  - Dual-metric layout: **Sell-by window** and **Days left** at the current storage temperature.
+  - "Current environment" card (temperature).
+  - "Recommended target" card ($10^\circ\text{C}$).
   - "Potential benefit of switching storage conditions" card highlighting $+\Delta\text{ days}$ additional shelf life gained.
 - **Instant Reactive Dual-Theme Engine:**
   - Instant, one-click toggle between **🌙 Dark Mode** and **☀️ Light Mode** using `st.rerun` without browser reload.
@@ -351,11 +343,11 @@ The web dashboard (`app.py`) provides a clean interface for inventory managers a
 - **Flexible Produce Input:**
   - Choose sample avocados from the dataset across all 5 ripening stages.
   - Upload arbitrary custom photos (JPG/PNG).
-  - Temperature and humidity parameter controls.
+  - Temperature control.
 - **Scientific Deep-Dive Drawer (Collapsible Expander):**
-  - **Tab 1 (Spectral Heatmap):** Side-by-side comparison of original RGB surface vs OpenCV JET colormap pre-visual degradation heatmap highlighting internal enzymatic breakdown zones.
+  - **Tab 1 (Colour-change map):** The photo next to a map of surface colour change relative to a fresh reference.
   - **Tab 2 (Biomarkers Table):** Interactive data table displaying 7 key CV biomarkers (CIE $L^*$, $a^*$, $\Delta E$, ExG, ExR, GLCM Energy, Laplacian Roughness).
-  - **Tab 3 (Dynamic FEFO Directive):** Real-time actionable card detailing action tier, discount percentage, logistics route, and execution SLA.
+  - **Tab 3 (Sell-by Window):** The sell-by window and its action.
 
 ---
 
@@ -366,48 +358,32 @@ KalFresh supports fully automated command-line execution for integration into co
 ### CLI Usage Examples
 ```bash
 # Analyze a sample fruit with custom storage microclimate
-python predict.py --sample 2 --temp 28.0 --humidity 65.0
+python predict.py --sample 2 --temp 28.0
 
 # Analyze an arbitrary image file
 python predict.py --image "Hass Avocado Ripening Photographic Dataset/Avocado Ripening Dataset/T20_d03_001_a_2.jpg" --temp 24.0
 
 # Export structured JSON for IoT / ERP integration
-python predict.py --sample 1 --temp 22.0 --humidity 60.0 --json
+python predict.py --sample 1 --temp 22.0 --json
 ```
 
 ### Formatted Terminal Output
 ```text
 ====================================================================
- PRE-VISUAL FOOD QUALITY & SHELF-LIFE INFERENCE REPORT
+ AVOCADO RIPENING AND SHELF-LIFE REPORT
 ====================================================================
-Target Image:      T10_d01_002_a_1.jpg
-Produce Quality:   Grade A (Premium Fresh) (Score: 95.8 / 100)
-Commercial Value:  100% Full Retail Value
-Ripening Stage:    Stage 1 - Underripe (Hard/Intact) (100.0% conf)
-Remaining Life:    5.6 DAYS (at 28.0°C, 65.0% RH)
-Degradation Index: 4.2% internal cellular breakdown
-Surface Necrosis:  0.6% damaged/decaying peel
+Image:             T10_d01_002_a_1.jpg
+Ripening Stage:    Stage 1 - Underripe
+Days Left:         5.6 days (at 28.0 °C)
+Sell-by Window:    Medium - Sell before newer stock (FEFO priority)
 --------------------------------------------------------------------
- STORAGE CONDITION & SHELF LIFE RECOMMENDATION:
-  Current Storage:     28.0°C, 65.0% RH -> 5.6 Days Remaining
-  Recommended Storage: 10.0°C, 85.0% RH -> 20.4 Days Remaining
-  Potential Benefit:   +14.8 Additional Days of Shelf Life
-  Directive:           Transferring fruit from current 28.0°C to recommended 10.0°C cold storage slows cellular respiration, extending estimated shelf life by +14.8 days.
-  Humidity Note:       Relative humidity (85% RH) is a recognized post-harvest commercial guideline to minimize fruit water loss and shriveling, rather than an independently model-optimized value (the dataset metadata does not independently vary RH).
+ STORAGE RECOMMENDATION:
+  Current Storage:     28.0 °C -> 5.6 days left
+  Recommended Storage: 10.0 °C -> 20.4 days left
+  Days Gained:         +14.8
+  Note:                Moving the fruit from 28.0 °C to the recommended 10.0 °C is estimated to add 14.8 days of shelf life.
 --------------------------------------------------------------------
-Quality Summary:   Pristine exocarp turgor, intact cellular walls, maximum shelf stability.
-Pre-Visual Alert:  NORMAL: No internal degradation detected
-Visual Appearance: Dark green, firm, intact exocarp
-Internal Biology:  Intact cellular walls, high turgor pressure, negligible degradation
---------------------------------------------------------------------
- DYNAMIC FEFO (FIRST-EXPIRED, FIRST-OUT) INVENTORY ROUTING:
-  Action Tier:     Standard Retail Inventory
-  Directive:       Maintain at standard price; standard shelf storage
-  Dynamic Pricing: 0% markdown incentive
-  Logistics Route: Normal retail display or cool storage retention
-  Execution SLA:   Low (> 5 days buffer)
---------------------------------------------------------------------
- KEY CV BIOMARKERS:
+ IMAGE FEATURES:
   * cie_lightness_L               : 140.4
   * cie_chromaticity_a            : 114.4
   * delta_e_color_drift           : 16.2
@@ -424,34 +400,40 @@ Internal Biology:  Intact cellular walls, high turgor pressure, negligible degra
 ```json
 {
   "image_path": ".../T10_d01_002_a_1.jpg",
-  "predicted_stage": 1,
-  "stage_name": "Underripe (Hard/Intact)",
-  "confidence_pct": 100.0,
-  "quality_grade": "Grade A (Premium Fresh)",
+  "ripening_stage": 1,
+  "ripening_stage_name": "Underripe",
+  "days_left": 5.6,
+  "sell_window": "Medium",
+  "action": "Sell before newer stock (FEFO priority)",
+  "early_warning": false,
+  "early_warning_text": "Looks unripe, but forecast to reach end of shelf life within 5.6 days.",
   "quality_score_pct": 95.8,
-  "remaining_shelf_life_days": 5.6,
   "internal_degradation_index_pct": 4.2,
   "surface_decay_pct": 0.6,
   "storage_analysis": {
     "current_conditions": {
       "temperature_c": 28.0,
-      "humidity_pct": 65.0,
       "estimated_rsl_days": 5.6,
-      "is_out_of_dataset_range": true
+      "is_out_of_dataset_range": true,
+      "range_explanation": "Current temperature (28.0 °C) is outside the tested range (10–23 °C); the estimate is extrapolated."
     },
     "recommended_conditions": {
       "temperature_c": 10.0,
-      "humidity_pct": 85.0,
       "estimated_rsl_days": 20.4,
-      "additional_days_gained": 14.8
+      "additional_days_gained": 14.8,
+      "recommendation_summary": "Moving the fruit from 28.0 °C to the recommended 10.0 °C is estimated to add 14.8 days of shelf life."
     }
   },
-  "fefo_recommendation": {
-    "tier": "Standard Retail Inventory",
-    "action": "Maintain at standard price; standard shelf storage",
-    "discount_percent": 0,
-    "routing": "Normal retail display or cool storage retention",
-    "urgency": "Low (> 5 days buffer)"
+  "cv_biomarkers": {
+    "cie_lightness_L": 140.4,
+    "cie_chromaticity_a": 114.4,
+    "delta_e_color_drift": 16.2,
+    "excess_green_chlorophyll": 0.178,
+    "excess_red_browning": 0.099,
+    "browning_ratio": 0.146,
+    "surface_necrosis_decay_pct": 0.6,
+    "texture_energy": 0.2551,
+    "surface_roughness_laplacian": 1092.6
   }
 }
 ```
@@ -528,7 +510,7 @@ python evaluate.py
 
 ### Step 6: Test CLI Inference
 ```bash
-python predict.py --sample 2 --temp 28.0 --humidity 65.0
+python predict.py --sample 2 --temp 28.0
 ```
 
 ### Step 7: Launch Interactive Web Dashboard
