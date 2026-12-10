@@ -248,3 +248,17 @@ if __name__ == "__main__":
     df = build_or_load_dataset(force_recompute=True)
     print("Mean dark_skin_pct by stage:")
     print(df.groupby('Ripening Index Classification')['dark_skin_pct'].mean().round(1).to_string())
+
+
+def sample_library(df: pd.DataFrame, per_stage: int = None) -> pd.DataFrame:
+    """`per_stage` photos per ripening stage from held-out (test) fruit, chosen reproducibly."""
+    from config import SAMPLES_PER_STAGE
+
+    per_stage = per_stage or SAMPLES_PER_STAGE
+    _, test_df = get_train_test_split(df)
+    test_df = test_df.sort_values('File Name')
+    picks = [
+        g.sample(n=min(per_stage, len(g)), random_state=RANDOM_SEED)
+        for _, g in test_df.groupby('Ripening Index Classification')
+    ]
+    return pd.concat(picks).reset_index(drop=True)

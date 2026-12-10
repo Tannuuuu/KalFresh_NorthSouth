@@ -9,14 +9,13 @@ Premium Food-Tech SaaS Interface:
 - Guaranteed 100% black text on all labels, radios, inputs, and widgets (fixes invisible white text issue)
 - Native top tabs for seamless, instant switching: Analyze Freshness, Home & Overview, and About & Architecture
 - LightGBM models on colour and texture features, colour-change map, sell-by windows
-- Fully cross-platform: In-memory cv2.imdecode with NumPy + OS-safe tempfile handling
+- Uploads are decoded in memory with cv2.imdecode and never written to disk
 """
 
 import os
 import sys
-import tempfile
 import base64
-import joblib
+import html
 import cv2
 import numpy as np
 import pandas as pd
@@ -28,7 +27,8 @@ if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 
 from features import generate_colour_change_map, FEATURE_NAMES
-from predict import predict
+from predict import load_bundle, predict
+from dataset import build_or_load_dataset, image_path_for, sample_library
 from config import SELL_WINDOWS, STAGE_NAMES
 
 # =============================================================================
@@ -62,55 +62,31 @@ def window_bar_pct(window: str) -> int:
 
 @st.cache_resource
 def load_model():
-    """Load the trained 5-head LightGBM model bundle."""
-    model_path = os.path.join(REPO_DIR, "models", "model_bundle.joblib")
-    if not os.path.exists(model_path):
-        model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "model_bundle.joblib")
-    if not os.path.exists(model_path):
+    """Load the model bundle once per server process (None if it is missing)."""
+    try:
+        return load_bundle()
+    except FileNotFoundError:
         return None
-    return joblib.load(model_path)
 
 
 @st.cache_data
 def load_sample_dataset():
-    """Load sample avocado images from dataset or test samples folder."""
-    data_dir = os.path.join(REPO_DIR, "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset")
-    excel_path = os.path.join(REPO_DIR, "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset.xlsx")
-
+    """Two photos per ripening stage from held-out (test) fruit."""
     stage_names = {s: f"Stage {s} ({name})" for s, name in STAGE_NAMES.items()}
-
-    samples = []
-    if os.path.exists(excel_path) and os.path.exists(data_dir):
-        try:
-            df = pd.read_excel(excel_path)
-            for stage in [1, 2, 3, 4, 5]:
-                sub = df[df['Ripening Index Classification'] == stage]
-                for _, row in sub.head(2).iterrows():
-                    img_path = os.path.join(data_dir, f"{row['File Name']}.jpg")
-                    if os.path.exists(img_path):
-                        samples.append({
-                            "label": f"{stage_names[stage]} — {row['File Name']}",
-                            "path": img_path,
-                            "stage": stage,
-                            "file_name": row['File Name']
-                        })
-        except Exception:
-            pass
-
-    # Fallback to test samples directory (committed in git, safe for cloud deployment)
-    if not samples:
-        test_dir = os.path.join(REPO_DIR, "give_as_inputs_to_test")
-        if os.path.exists(test_dir):
-            for fname in sorted(os.listdir(test_dir)):
-                if fname.lower().endswith((".jpg", ".jpeg", ".png")):
-                    samples.append({
-                        "label": fname,
-                        "path": os.path.join(test_dir, fname),
-                        "stage": None,
-                        "file_name": fname
-                    })
-
-    return samples
+    try:
+        lib = sample_library(build_or_load_dataset())
+    except FileNotFoundError:
+        return []
+    return [
+        {
+            "label": f"{stage_names[int(row['Ripening Index Classification'])]} — {row['File Name']}",
+            "path": image_path_for(row['File Name']),
+            "stage": int(row['Ripening Index Classification']),
+            "file_name": row['File Name'],
+        }
+        for _, row in lib.iterrows()
+        if os.path.exists(image_path_for(row['File Name']))
+    ]
 
 
 def image_to_base64(img_bgr: np.ndarray) -> str:
@@ -375,7 +351,7 @@ def render_analysis_section(bundle, samples):
         st.html("<div style='font-size:14px; font-weight:700; color:#111827; margin-bottom:8px;'>2. Configure Storage Microclimate</div>")
         user_temp = st.number_input(
             "Storage Temperature (°C)",
-            min_value=-5.0,
+            min_value=0.0,
             max_value=50.0,
             value=20.0,
             step=1.0,
@@ -396,13 +372,6 @@ def render_analysis_section(bundle, samples):
             decoded_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
             if decoded_bgr is not None:
                 target_img_bgr = decoded_bgr
-                suffix = os.path.splitext(uploaded_file.name)[-1].lower()
-                if suffix not in [".jpg", ".jpeg", ".png"]:
-                    suffix = ".jpg"
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
-                    temp_path = tmp_file.name
-                    cv2.imwrite(temp_path, target_img_bgr)
-                    target_img_path = temp_path
             else:
                 st.error("Invalid image file format. Please upload a valid JPG or PNG photograph.")
         except Exception as e:
@@ -434,8 +403,7 @@ def render_analysis_section(bundle, samples):
 
     if should_run:
         with st.spinner("Analysing image…"):
-            inference_input = target_img_path if target_img_path is not None else target_img_bgr
-            res = predict(inference_input, temperature_c=float(user_temp))
+            res = predict(target_img_bgr, temperature_c=float(user_temp), bundle=bundle)
             st.session_state['prediction'] = res
             st.session_state['img_bgr'] = target_img_bgr
             st.session_state['user_temp'] = user_temp
@@ -455,9 +423,6 @@ def render_analysis_section(bundle, samples):
         return
     curr_bgr = st.session_state['img_bgr']
     img_b64 = image_to_base64(curr_bgr)
-    storage = res['storage_analysis']
-    curr = storage['current_conditions']
-    rec = storage['recommended_conditions']
 
     # Always the model's prediction; a dataset label (samples only) is shown separately.
     active_stage = res['ripening_stage']
@@ -468,11 +433,16 @@ def render_analysis_section(bundle, samples):
     window_val = res['sell_window']
     window_pct = window_bar_pct(window_val)
     days_val = round(res['days_left'], 1)
-    rec_days_val = round(rec['estimated_rsl_days'], 1)
-    diff_days = round(rec['additional_days_gained'], 1)
+    rec_days_val = res['days_at_recommended']
+    diff_days = res['days_gained']
+    temp_val = res['temperature_c']
+    rec_temp_val = res['recommended_storage_c']
     days_caption = (
         res['early_warning_text'] if res['early_warning']
-        else f"Estimated days until end of shelf life at {curr['temperature_c']}°C."
+        else f"Estimated days until end of shelf life at {temp_val}°C."
+    )
+    warnings_html = "".join(
+        f'<div style="font-size:12px; color:#4B5563;">⚠️ {html.escape(w)}</div>' for w in res['warnings']
     )
 
     st.html("<div style='height:16px;'></div>")
@@ -500,7 +470,7 @@ def render_analysis_section(bundle, samples):
                     Hass Avocado <span style="font-size:14px; font-weight:500; color:#4B5563; font-style:italic;">(Persea americana)</span>
                 </div>
                 <div style="font-size:13px; color:#4B5563;">
-                    Storage temperature: {curr['temperature_c']}°C{label_text}
+                    Storage temperature: {temp_val}°C{label_text}
                 </div>
             </div>
         </div>
@@ -534,6 +504,7 @@ def render_analysis_section(bundle, samples):
                     <span style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:#4B5563;">Remaining Shelf Life</span>
                     <span style="font-size:12px; font-weight:700; color:#2D6A4F; background:#E8F0EA; padding:2px 8px; border-radius:6px;">Current Climate</span>
                 </div>
+                {warnings_html}
                 <div style="font-size:40px; font-weight:800; color:#111827; line-height:1.1; margin-bottom:8px;">
                     {days_val} <span style="font-size:20px; font-weight:600; color:#4B5563;">days</span>
                 </div>
@@ -562,14 +533,14 @@ def render_analysis_section(bundle, samples):
             <!-- Current Microclimate -->
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:12px; padding:16px 18px;">
                 <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#4B5563; margin-bottom:6px;">Current Environment</div>
-                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{curr['temperature_c']}°C</div>
+                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{temp_val}°C</div>
                 <div style="font-size:12px; color:#4B5563;">Estimated Life: <b>{days_val} days</b></div>
             </div>
 
             <!-- Recommended Target -->
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:12px; padding:16px 18px;">
                 <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#4B5563; margin-bottom:6px;">Recommended Target</div>
-                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{rec['temperature_c']}°C</div>
+                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{rec_temp_val}°C</div>
                 <div style="font-size:12px; color:#4B5563;">Optimized Life: <b>{rec_days_val} days</b></div>
             </div>
 
@@ -582,7 +553,7 @@ def render_analysis_section(bundle, samples):
         </div>
 
         <div style="background:#FAF9F5; border-left:4px solid #52B788; border-radius:6px; padding:12px 16px; font-size:13px; color:#111827; line-height:1.5;">
-            <b>Storage Directive:</b> {rec['recommendation_summary']}
+            <b>Storage Directive:</b> {res['recommendation_text']}
         </div>
     </div>
     """)
@@ -610,15 +581,15 @@ def render_analysis_section(bundle, samples):
 
     with sub_t2:
         st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Colour and texture measurements computed from the fruit pixels of the photo.</p>")
-        bio = res['cv_biomarkers']
+        bio = res['features']
         bio_df = pd.DataFrame([
-            {"Feature": "Lightness (L*)", "Value": f"{bio['cie_lightness_L']:.1f}", "What it measures": "Mean lightness of the fruit skin"},
-            {"Feature": "Red–green (a*)", "Value": f"{bio['cie_chromaticity_a']:.1f}", "What it measures": "Green–red colour balance"},
-            {"Feature": "Colour distance (ΔE)", "Value": f"{bio['delta_e_color_drift']:.1f}", "What it measures": "Colour distance from a fresh reference"},
-            {"Feature": "Excess Green Index (ExG)", "Value": f"{bio['excess_green_chlorophyll']:.3f}", "What it measures": "How much green dominates red and blue"},
-            {"Feature": "Excess Red Index (ExR)", "Value": f"{bio['excess_red_browning']:.3f}", "What it measures": "How much red dominates green"},
+            {"Feature": "Lightness (L*)", "Value": f"{bio['lightness_L']:.1f}", "What it measures": "Mean lightness of the fruit skin"},
+            {"Feature": "Red–green (a*)", "Value": f"{bio['red_green_a']:.1f}", "What it measures": "Green–red colour balance"},
+            {"Feature": "Colour distance (ΔE)", "Value": f"{bio['colour_distance_deltaE']:.1f}", "What it measures": "Colour distance from a fresh reference"},
+            {"Feature": "Excess Green Index (ExG)", "Value": f"{bio['excess_green_index']:.3f}", "What it measures": "How much green dominates red and blue"},
+            {"Feature": "Excess Red Index (ExR)", "Value": f"{bio['excess_red_index']:.3f}", "What it measures": "How much red dominates green"},
             {"Feature": "GLCM Texture Energy", "Value": f"{bio['texture_energy']:.4f}", "What it measures": "Uniformity of the skin texture"},
-            {"Feature": "Fine texture (Laplacian)", "Value": f"{bio['surface_roughness_laplacian']:.1f}", "What it measures": "Fine texture / edge sharpness"}
+            {"Feature": "Fine texture (Laplacian)", "Value": f"{bio['fine_texture_laplacian']:.1f}", "What it measures": "Fine texture / edge sharpness"}
         ])
         st.dataframe(bio_df, hide_index=True, use_container_width=True)
 
