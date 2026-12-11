@@ -169,12 +169,14 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
 
     # Round once for output; days gained is the difference of the shown numbers.
     days_out = round(shelf_life_at_temp(pred_ref, temperature_c, q10, t_ref), 1)
-    days_rec = round(shelf_life_at_temp(pred_ref, RECOMMENDED_STORAGE_C, q10, t_ref), 1)
     if temperature_c > RECOMMENDED_STORAGE_C:
+        rec_temp = RECOMMENDED_STORAGE_C
+        days_rec = round(shelf_life_at_temp(pred_ref, rec_temp, q10, t_ref), 1)
         gain = round(days_rec - days_out, 1)
-        rec_text = RECOMMEND_MOVE.format(temp=temperature_c, rec=RECOMMENDED_STORAGE_C, gain=gain)
+        rec_text = RECOMMEND_MOVE.format(temp=temperature_c, rec=rec_temp, gain=gain)
     else:
-        gain = 0.0
+        # Already cold-stored: warming to 10 °C would shorten life, so keep the current temperature.
+        rec_temp, days_rec, gain = float(temperature_c), days_out, 0.0
         rec_text = RECOMMEND_ALREADY_COLD
 
     window = sell_window(days_out)
@@ -189,7 +191,7 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
         "action": window["action"],
         "early_warning": warn_flag,
         "early_warning_text": warn_text,
-        "recommended_storage_c": RECOMMENDED_STORAGE_C,
+        "recommended_storage_c": rec_temp,
         "days_at_recommended": days_rec,
         "days_gained": gain,
         "recommendation_text": rec_text,

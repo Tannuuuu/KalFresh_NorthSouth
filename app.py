@@ -183,7 +183,7 @@ def apply_styling():
     }
 
     /* --- Top Navigation Tabs Styling --- */
-    .stTabs [data-baseweb="tab-list"] {
+    .stTabs [data-baseweb="tab-list"], [data-testid="stTabs"] [role="tablist"] {
         background-color: #EEF4F0 !important;
         padding: 5px !important;
         border-radius: 12px !important;
@@ -192,7 +192,7 @@ def apply_styling():
         margin-bottom: 22px !important;
     }
 
-    .stTabs [data-baseweb="tab"] {
+    .stTabs [data-baseweb="tab"], [data-testid="stTabs"] [role="tab"] {
         background-color: transparent !important;
         border-radius: 8px !important;
         border: none !important;
@@ -202,17 +202,19 @@ def apply_styling():
 
     .stTabs [data-baseweb="tab"] p,
     .stTabs [data-baseweb="tab"] span,
-    .stTabs [data-baseweb="tab"] div {
+    .stTabs [data-baseweb="tab"] div,
+    [data-testid="stTabs"] [role="tab"] p {
         color: #111827 !important;
         font-weight: 700 !important;
         font-size: 14px !important;
     }
 
-    .stTabs [data-baseweb="tab"]:hover {
+    .stTabs [data-baseweb="tab"]:hover, [data-testid="stTabs"] [role="tab"]:hover {
         background-color: rgba(255, 255, 255, 0.8) !important;
     }
 
     .stTabs [aria-selected="true"] {
+        border-radius: 8px !important;
         background-color: #1B4332 !important;
         box-shadow: 0 2px 8px rgba(27, 67, 50, 0.22) !important;
     }
@@ -221,6 +223,18 @@ def apply_styling():
     .stTabs [aria-selected="true"] span,
     .stTabs [aria-selected="true"] div {
         color: #FFFFFF !important;
+    }
+
+    /* Hide the square underline Streamlit draws under the selected tab */
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"],
+    [data-testid="stTabs"] [data-baseweb="tab-border"],
+    [data-testid="stTabs"] [role="tablist"] > div:not([role="tab"]) {
+        display: none !important;
+    }
+    [data-testid="stTabs"] [role="tab"]:focus,
+    [data-testid="stTabs"] [role="tab"]:focus-visible {
+        outline: none !important;
+        box-shadow: none !important;
     }
 
     /* --- Buttons --- */
@@ -236,6 +250,9 @@ def apply_styling():
         color: #FFFFFF !important;
         border: 1px solid #112B20 !important;
         box-shadow: 0 3px 12px rgba(27, 67, 50, 0.16) !important;
+    }
+    div.stButton > button[kind="primary"] *, div.stButton > button[data-testid="stBaseButton-primary"] * {
+        color: #FFFFFF !important;
     }
     div.stButton > button[kind="primary"]:hover, div.stButton > button[data-testid="baseButton-primary"]:hover {
         background-color: #2D6A4F !important;
@@ -442,6 +459,8 @@ def render_analysis_section(bundle, samples):
     diff_days = res['days_gained']
     temp_val = res['temperature_c']
     rec_temp_val = res['recommended_storage_c']
+    gain_caption = ("Potential gain by cold storage" if temp_val > rec_temp_val
+                    else "Already in cold storage")
     days_caption = (
         res['early_warning_text'] if res['early_warning']
         else f"Estimated days until end of shelf life at {temp_val}°C."
@@ -557,7 +576,7 @@ def render_analysis_section(bundle, samples):
             <div style="background:#EEF4F0; border:1px solid #D8E8DC; border-radius:12px; padding:16px 18px;">
                 <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#1B4332; margin-bottom:6px;">Shelf-Life Extension</div>
                 <div style="font-size:24px; font-weight:800; color:#1B4332; margin-bottom:2px;">+{diff_days} Days</div>
-                <div style="font-size:12px; color:#2D6A4F;">Potential gain by cold storage</div>
+                <div style="font-size:12px; color:#2D6A4F;">{gain_caption}</div>
             </div>
         </div>
 

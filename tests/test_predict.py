@@ -110,6 +110,28 @@ def test_at_or_below_10c_no_gain(heldout_image_path, bundle):
 
 
 @pytest.mark.dataset
+@pytest.mark.parametrize("temp", [0.0, 5.0, 9.0, 10.0])
+def test_cold_storage_never_shows_less_life(heldout_image_path, bundle, temp):
+    """At or below 10 °C the fruit is already cold-stored: the target is the current temperature."""
+    from predict import predict
+
+    res = predict(heldout_image_path, temperature_c=temp, bundle=bundle)
+    assert res["recommended_storage_c"] == temp
+    assert res["days_at_recommended"] == res["days_left"]
+    assert res["days_gained"] == 0
+
+
+@pytest.mark.dataset
+@pytest.mark.parametrize("temp", [10.5, 15.0, 23.0, 40.0])
+def test_recommended_life_at_least_current(heldout_image_path, bundle, temp):
+    from predict import predict
+
+    res = predict(heldout_image_path, temperature_c=temp, bundle=bundle)
+    assert res["days_at_recommended"] >= res["days_left"]
+    assert res["days_gained"] >= 0
+
+
+@pytest.mark.dataset
 def test_gain_above_10c(heldout_image_path, bundle):
     from predict import predict
 

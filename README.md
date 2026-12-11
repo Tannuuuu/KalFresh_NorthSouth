@@ -207,6 +207,8 @@ python predict.py --file T20_d01_001_a_1 --temp 20        # a dataset photo, exa
 python predict.py --sample 1 --group T20 --temp 20        # first photo of fruit 1 in group T20
 ```
 
+At 10 °C or below the fruit is already cold-stored, so `recommended_storage_c` is the storage temperature itself, `days_at_recommended` equals `days_left`, and `days_gained` is 0.
+
 Real output of the first command:
 
 ```json
