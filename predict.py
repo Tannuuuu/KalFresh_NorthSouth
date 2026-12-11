@@ -150,16 +150,16 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
     pred_ref = float(bundle["rsl_ref_reg"].predict(feat_df)[0])
     q10, t_ref = bundle["q10"], bundle["t_ref_c"]
 
-    days = shelf_life_at_temp(pred_ref, temperature_c, q10, t_ref)
-    days_rec = shelf_life_at_temp(pred_ref, RECOMMENDED_STORAGE_C, q10, t_ref)
+    # Round once for output; days gained is the difference of the shown numbers.
+    days_out = round(shelf_life_at_temp(pred_ref, temperature_c, q10, t_ref), 1)
+    days_rec = round(shelf_life_at_temp(pred_ref, RECOMMENDED_STORAGE_C, q10, t_ref), 1)
     if temperature_c > RECOMMENDED_STORAGE_C:
-        gain = days_rec - days
-        rec_text = RECOMMEND_MOVE.format(temp=temperature_c, rec=RECOMMENDED_STORAGE_C, gain=round(gain, 1))
+        gain = round(days_rec - days_out, 1)
+        rec_text = RECOMMEND_MOVE.format(temp=temperature_c, rec=RECOMMENDED_STORAGE_C, gain=gain)
     else:
         gain = 0.0
         rec_text = RECOMMEND_ALREADY_COLD
 
-    days_out = round(days, 1)
     window = sell_window(days_out)
     warn_flag, warn_text = early_warning(stage, days_out)
     return {
@@ -174,8 +174,8 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
         "early_warning": warn_flag,
         "early_warning_text": warn_text,
         "recommended_storage_c": RECOMMENDED_STORAGE_C,
-        "days_at_recommended": round(days_rec, 1),
-        "days_gained": round(gain, 1),
+        "days_at_recommended": days_rec,
+        "days_gained": gain,
         "recommendation_text": rec_text,
         "warnings": temperature_warnings(temperature_c) + list(extracted["warnings"]),
         "features": {out: round(float(feats[src]), 3) for out, src in OUTPUT_FEATURES.items()},

@@ -176,3 +176,14 @@ def test_cli_file_exact_match():
                          cwd=REPO, capture_output=True, text=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     assert out.returncode == 0, out.stderr
     assert '"ripening_stage"' in out.stdout
+
+
+@pytest.mark.dataset
+@pytest.mark.bundle
+def test_days_gained_matches_displayed_numbers(bundle):
+    from dataset import image_path_for
+
+    from predict import predict
+
+    res = predict(image_path_for("T20_d01_001_a_1"), temperature_c=20.0, bundle=bundle)
+    assert res["days_gained"] == round(res["days_at_recommended"] - res["days_left"], 1)
