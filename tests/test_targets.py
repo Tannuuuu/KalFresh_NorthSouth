@@ -69,7 +69,10 @@ def test_train_bundle_contents():
     refs = {"ref_lab": [50, -10, 20], "bg_ref_bgr": [200, 200, 200], "delta_e_p99": 40}
     b = train_bundle(df, refs, q10=2.0)
     assert set(b) == {"stage_model", "rsl_ref_reg", "feature_names", "feature_refs", "q10", "t_ref_c",
-                      "feature_ranges", "versions", "trained_at", "git_commit"}
+                      "feature_ranges", "versions", "trained_at", "git_commit",
+                      "colour_stage_model", "colour_rsl_ref_reg", "colour_feature_names"}
+    from config import COLOUR_FEATURES
+    assert b["colour_feature_names"] == list(COLOUR_FEATURES)
     assert b["t_ref_c"] == T_REF_C and b["q10"] == 2.0
     lo, hi = b["feature_ranges"]["l_mean"]
     assert lo < hi

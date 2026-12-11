@@ -13,7 +13,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FINAL_KEYS = {
     "image_path", "ripening_stage", "ripening_stage_name", "days_left", "temperature_c",
     "sell_window", "action", "early_warning", "early_warning_text", "recommended_storage_c",
-    "days_at_recommended", "days_gained", "recommendation_text", "warnings", "features",
+    "days_at_recommended", "days_gained", "recommendation_text", "warnings", "features", "colour_only",
 }
 FEATURE_KEYS = {"lightness_L", "red_green_a", "colour_distance_deltaE", "excess_green_index",
                 "excess_red_index", "dark_skin_pct", "texture_energy", "fine_texture_laplacian"}
@@ -117,14 +117,60 @@ def test_gain_above_10c(heldout_image_path, bundle):
     assert res["days_gained"] == pytest.approx(res["days_at_recommended"] - res["days_left"], abs=0.11)
 
 
+def _image(name):
+    from dataset import image_path_for
+    return image_path_for(name)
+
+
+def _ranges_out(bundle, names):
+    b = copy.copy(bundle)
+    b["feature_ranges"] = {k: ((1e9, 2e9) if k in names else v) for k, v in bundle["feature_ranges"].items()}
+    return b
+
+
 @pytest.mark.dataset
-def test_ood_image_is_error(heldout_image_path, bundle):
+def test_normal_photo_uses_full_model(bundle):
     from predict import predict
 
-    b = copy.copy(bundle)
-    b["feature_ranges"] = {k: (1e9, 2e9) for k in bundle["feature_ranges"]}
-    assert predict(heldout_image_path, bundle=b) == {
-        "error": "This image is unlike the training photos (lighting, background or framing). No forecast given."}
+    assert predict(_image("T10_d26_385_b_5"), bundle=bundle)["colour_only"] is False
+
+
+@pytest.mark.dataset
+def test_unusual_whole_photo_uses_colour_model(bundle):
+    """Texture/contrast out of range but colour in range -> forecast from the colour-only model."""
+    from features import FEATURE_NAMES
+    from predict import predict
+
+    b = _ranges_out(bundle, set(FEATURE_NAMES) - set(config.COLOUR_FEATURES))
+    res = predict(_image("T10_d26_385_b_5"), bundle=b)
+    assert set(res) == FINAL_KEYS
+    assert res["colour_only"] is True
+    assert 1 <= res["ripening_stage"] <= 5
+
+
+@pytest.mark.dataset
+def test_unusual_flesh_coloured_photo_asks_for_whole_fruit(bundle):
+    """Palest dataset fruit, forced out of range: pale flesh-coloured photo -> ask for a whole fruit."""
+    from features import FEATURE_NAMES
+    from predict import predict
+
+    res = predict(_image("T10_d01_128_a_1"), bundle=_ranges_out(bundle, set(FEATURE_NAMES)))
+    assert res == {"error": config.ERR_PALE}
+
+
+@pytest.mark.dataset
+def test_colour_also_out_of_range_is_error(bundle):
+    from features import FEATURE_NAMES
+    from predict import predict
+
+    res = predict(_image("T10_d26_385_b_5"), bundle=_ranges_out(bundle, set(FEATURE_NAMES)))
+    assert res == {"error": config.ERR_OOD}
+
+
+def test_new_messages_verbatim():
+    assert config.ERR_PALE == ("Please upload a photo of a whole, uncut avocado. This photo shows pale, "
+                               "flesh-coloured areas that KalFresh cannot read reliably.")
+    assert config.COLOUR_ONLY_NOTE == "Estimated from skin colour only, as this photo differs from the training photos."
 
 
 @pytest.mark.dataset
@@ -193,3 +239,30 @@ def test_sample_library_predictions_match_labels(bundle):
     for _, row in lib.iterrows():
         res = predict(image_path_for(row["File Name"]), temperature_c=20.0, bundle=bundle)
         assert res.get("ripening_stage") == int(row["Ripening Index Classification"]), row["File Name"]
+
+
+@pytest.mark.dataset
+@pytest.mark.parametrize("name", ["avo_1.png", "avo_4.png", "avo_5.jpg"])
+def test_clean_whole_fruit_photos_get_forecast(bundle, name):
+    """Whole avocados slightly greener/darker than any training fruit are answered by the colour-only model."""
+    from predict import predict
+
+    res = predict(os.path.join(REPO, "give_as_inputs_to_test", name), temperature_c=23.0, bundle=bundle)
+    assert "error" not in res, res
+    assert res["colour_only"] is True
+
+
+def test_colour_margin_widens_range():
+    from predict import widen_ranges
+
+    assert widen_ranges({"a": (0.0, 10.0)}, 0.5) == {"a": (-5.0, 15.0)}
+
+
+@pytest.mark.dataset
+@pytest.mark.parametrize("bgr", [(30, 30, 200), (200, 80, 20)])
+def test_non_avocado_colour_is_refused(bundle, bgr):
+    from predict import predict
+
+    img = np.full((400, 400, 3), 240, np.uint8)
+    cv2.ellipse(img, (200, 200), (120, 160), 0, 0, 360, bgr, -1)
+    assert "error" in predict(img, bundle=bundle)
