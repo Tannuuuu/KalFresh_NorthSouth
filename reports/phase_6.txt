@@ -1,0 +1,70 @@
+## pytest -q
+..................................................................       [100%]
+66 passed in 23.20s
+
+## git grep -n -E "enableXsrfProtection|enableCORS|NamedTemporaryFile"
+(empty)
+
+## pip-audit -r requirements.txt
+No known vulnerabilities found
+
+## Manual checks (Chrome, local app)
+- Uploader shows '10MB per file'; streamlit config show reports maxUploadSize = 10 (set in .streamlit/config.toml). The 50 MB browser upload itself could not be driven: the browser tool refuses files over 10 MB.
+- Wrong hash in models/model_bundle.sha256 -> app shows 'The model file failed its integrity check, so it was not loaded.' (hash restored afterwards).
+
+## python evaluate.py
+Loaded 14710 records with 38 features from D:\KalFresh_NorthSouth\data\avocado_features.parquet.
+Fruit-level split: 11936 train images (383 fruit) | 2774 test images (95 fruit)
+Loaded 14710 records with 38 features from D:\KalFresh_NorthSouth\data\avocado_features.parquet.
+Fruit-level split: 11936 train images (383 fruit) | 2774 test images (95 fruit)
+========================================================================
+ KALFRESH EVALUATION (held-out fruit, raw models)
+========================================================================
+  Q10 (from bundle):          2.080
+  Exact stage accuracy:       66.73%
+  Within ±1 stage:            98.76%
+  Stage MAE:                  0.345
+  Macro F1:                   0.6601
+  Days-left MAE:              0.94 days
+  Days-left RMSE:             1.43 days
+                       precision    recall  f1-score   support
+
+          1-Underripe      0.849     0.886     0.867       598
+           2-Breaking      0.658     0.609     0.632       394
+ 3-Ripe (first stage)      0.648     0.553     0.596       492
+4-Ripe (second stage)      0.532     0.711     0.609       640
+           5-Overripe      0.703     0.517     0.596       530
+
+             accuracy                          0.667      2654
+            macro avg      0.678     0.655     0.660      2654
+         weighted avg      0.678     0.667     0.666      2654
+
+Confusion matrix (rows: actual, cols: predicted):
+                       1-Underripe  2-Breaking  3-Ripe (first stage)  4-Ripe (second stage)  5-Overripe
+1-Underripe                    530          66                     2                      0           0
+2-Breaking                      93         240                    55                      6           0
+3-Ripe (first stage)             1          58                   272                    155           6
+4-Ripe (second stage)            0           1                    74                    455         110
+5-Overripe                       0           0                    17                    239         274
+Loaded 14710 records with 38 features from D:\KalFresh_NorthSouth\data\avocado_features.parquet.
+Fruit-level split: 11936 train images (383 fruit) | 2774 test images (95 fruit)
+
+--- PIPELINE (predict()) VS RAW MODEL, HELD-OUT SPLIT ---
+  Images:                     2654 (53 refused by predict())
+  Raw model stage accuracy:   66.47% (same 2601 photos)
+  predict() stage accuracy:   66.47%
+  Raw model, all photos:      66.73%
+  predict() stage MAE:        0.348
+  predict() days-left MAE:    0.95 days
+
+Grouped CV...
+  CV fold 1/5: stage acc 68.01%, days MAE 0.92
+  CV fold 2/5: stage acc 65.85%, days MAE 0.97
+  CV fold 3/5: stage acc 64.06%, days MAE 0.99
+  CV fold 4/5: stage acc 62.51%, days MAE 0.91
+  CV fold 5/5: stage acc 67.54%, days MAE 0.96
+Leave one group out...
+  Held-out group T10: days MAE 3.09
+  Held-out group T20: days MAE 0.71
+
+(Run stopped by the system for low memory after the leave-one-group-out step; owner chose to skip the full evaluation until all phases are done. Numbers above match Phase 5. reports/metrics.* are unchanged from Phase 5.)

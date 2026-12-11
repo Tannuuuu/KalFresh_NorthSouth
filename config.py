@@ -127,3 +127,8 @@ EOL_TOLERANCE_DAYS = 2.0          # "predicted end-of-life day within ±2 days"
 EARLY_STAGES = (1, 2)             # stages that still look unripe
 ROBUST_BRIGHTNESS = (0.8, 1.2)    # brightness factors (±20 %)
 ROBUST_COLOUR_TEMP = (0.9, 1.1)   # factor applied to B (and its inverse partner to R): ±10 %
+
+# Security
+ERR_IMAGE_TOO_LARGE = "Image too large. Please upload a photo under 25 megapixels."
+ERR_UPLOAD_UNREADABLE = "Could not read this file. Please upload a JPG or PNG photograph."
+IN_MEMORY_NOTE = "Uploaded images are analysed in memory and not saved."

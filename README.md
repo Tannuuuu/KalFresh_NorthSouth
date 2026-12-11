@@ -325,7 +325,7 @@ KalFresh maps the predicted days left to a sell-by window; the window alone deci
 
 ## 9. Interactive Streamlit Web Dashboard
 
-The web dashboard (`app.py`) provides a clean interface for inventory managers and retail quality inspectors:
+The web dashboard (`app.py`) provides a clean interface for inventory managers and retail quality inspectors. Uploaded images are analysed in memory and not saved.
 
 ### Key UI Features
 - **Avocado Freshness Report Card:**
