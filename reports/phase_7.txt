@@ -1,0 +1,19 @@
+## pytest -q
+....................................................................     [100%]
+68 passed in 9.48s
+
+## ruff check .
+All checks passed!
+
+## git grep -n -i -E "100% immune|Guaranteed 100%|5-head|biophysically|Zero Data Leakage|chlorophyll|necrosis|turgor" -- "*.py" "*.md"
+(empty)
+
+## git grep -n -i "humid"
+(only test assertions that it is absent)
+
+## git grep -n -i -E "confidence|predict_proba" -- "*.py" (outside tests)
+ordinal.py:57:        cum = np.column_stack([m.predict_proba(X)[:, 1] for m in self.models_])
+
+## Clean environment (7.7)
+Fresh Python 3.11.16 venv: pip install -r requirements-dev.txt succeeded; pytest -q -> 68 passed.
+Retrain + evaluate from scratch (dataset.py, train.py, evaluate.py) skipped at the owner's request; committed parquet, bundle, .sha256 and reports are the Phase 3-5 artifacts.

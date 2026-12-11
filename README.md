@@ -1,537 +1,287 @@
-# KalFresh: Predicting the Unseen
-### Pre-Visual Food Waste Mitigation, Produce Quality Assessment & Dynamic FEFO Routing
+# KalFresh
 
-[![Python](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Framework](https://img.shields.io/badge/Framework-OpenCV%20%7C%20LightGBM%20%7C%20Streamlit-orange.svg)]()
-[![Dataset](https://img.shields.io/badge/Dataset-Hass%20Avocado%20Ripening%20(13.6k%20Images)-success.svg)]()
-[![Model](https://img.shields.io/badge/Models-5--Head%20LightGBM%20Bundle-purple.svg)]()
-[![Validation](https://img.shields.io/badge/Validation-Zero%20Data%20Leakage%20(Fruit--Level)-brightgreen.svg)]()
-[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kalfresh-northsouthgit.streamlit.app/)
+KalFresh takes one photo of a Hass avocado and a storage temperature. It estimates:
 
-> **Live Deployment:** [https://kalfresh-northsouthgit.streamlit.app/](https://kalfresh-northsouthgit.streamlit.app/)  
-> **IIT Bombay Computer Vision AI Hackathon**  
-> An intelligent, biophysically-grounded computer vision platform that detects invisible cellular degradation in fresh produce, forecasts remaining shelf life conditioned on real-world storage microclimates, and triggers automated First-Expired, First-Out (FEFO) retail inventory directives to cut supply-chain shrink by **34.4%**.
+- the **ripening stage** (1–5, the dataset's scale),
+- the **days left** until the end of shelf life at that temperature,
+- the **sell-by window** and what to do with the fruit (FEFO: first expired, first out),
+- how many days moving the fruit to **10 °C** would add.
 
----
+It was built for the IIT Bombay Computer Vision AI Hackathon. It is a decision aid trained on one public photo dataset, not a replacement for checking the fruit.
 
-## Table of Contents
-1. [Executive Summary & Problem Statement](#1-executive-summary--problem-statement)
-2. [Scientific & Biophysical Principles](#2-scientific--biophysical-principles)
-3. [System Architecture & Pipeline](#3-system-architecture--pipeline)
-4. [Computer Vision Biomarker Taxonomy (38 Features)](#4-computer-vision-biomarker-taxonomy-38-features)
-5. [Ground Truth Formulation & Multi-Task Targets](#5-ground-truth-formulation--multi-task-targets)
-6. [Quantitative Benchmarks & Evaluation Results](#6-quantitative-benchmarks--evaluation-results)
-7. [Environmental Storage Conditioning & Biological Kinetics](#7-environmental-storage-conditioning--biological-kinetics)
-8. [Dynamic FEFO Inventory Routing Policy](#8-dynamic-fefo-inventory-routing-policy)
-9. [Interactive Streamlit Web Dashboard](#9-interactive-streamlit-web-dashboard)
-10. [CLI & Machine-Readable IoT/JSON API](#10-cli--machine-readable-iotjson-api)
-11. [Repository Structure & Codebase Manifest](#11-repository-structure--codebase-manifest)
-12. [Installation & Step-by-Step Quickstart](#12-installation--step-by-step-quickstart)
-13. [Scientific References & Citations](#13-scientific-references--citations)
+## What it does not do
 
----
+- It does not measure firmness, dry matter, internal defects or anything inside the fruit. It only sees the skin colour and texture in the photo.
+- It does not use any sensor input other than the temperature you enter.
+- It does not return a certainty score.
+- It was trained on Hass avocados photographed on a plain background at 10, 20 and about 23 °C. Other varieties, other fruit, busy backgrounds or other lighting may give wrong answers. Photos that look unlike the training photos are refused (see *Input checks*).
+- Temperatures outside 10–23 °C are extrapolated, and the result says so.
 
-## 1. Executive Summary & Problem Statement
+## Dataset
 
-Globally, **one-third of all food produced is wasted annually**, with post-harvest fresh fruits and vegetables accounting for the single highest category of economic loss ($>\$400\text{B}$ per year).
+Xavier et al., *Hass Avocado Ripening Photographic Dataset*, Mendeley Data, DOI [10.17632/3xd9n945v8](https://doi.org/10.17632/3xd9n945v8).
 
-Traditional retail grocery and supply-chain logistics manage produce using outdated methods:
-- **First-In, First-Out (FIFO):** Dispatches stock based strictly on warehouse arrival date, completely blind to individual specimen ripening kinetics and transit temperature histories.
-- **Static "Best-Before" Dates:** Discards perfectly edible produce or permits premature shelf rot due to arbitrary static expiry estimates.
-- **Manual Human Visual Inspection:** Human inspectors and standard threshold RGB cameras only identify spoilage when produce reaches **Stage 5 (Senescence / Overripe Decay)**.
+The repository contains a copy in `Hass Avocado Ripening Photographic Dataset/`: 14,710 photos of 478 fruit, two sides (a and b) per fruit per day. The fruit were kept in three storage groups: T10 (10 °C), T20 (20 °C) and Tam (room temperature, assumed to be 23 °C here). Each photo has an expert ripening stage:
 
-### The Biological "Pre-Visual" Dilemma
-Produce breaks down from the inside out. Pectolytic enzyme activity (polygalacturonase, pectin methylesterase) breaks down middle lamella cell walls, internal moisture migrates, and chlorophyll pigment converts into pheophytin **days before visible mold, slime, or necrotic browning appears on the exocarp**. By the time a human inspector detects rot, the produce is already unsellable and must be landfilled.
+| Stage | Name |
+| :--- | :--- |
+| 1 | Underripe |
+| 2 | Breaking |
+| 3 | Ripe (first stage) |
+| 4 | Ripe (second stage) |
+| 5 | Overripe |
 
-```
-+----------------------------------------------------------------------------------------------------+
-|                                    BIOLOGICAL LIFECYCLE TIMELINE                                   |
-+----------------------------------------------------------------------------------------------------+
-|  Stage 1: Underripe      Stage 2: Breaking        Stage 3: Firm-Ripe    Stage 4: Ripe     Stage 5  |
-|  (Hard, Intact Walls)    (Pre-Visual Softening)   (Active Breakdown)    (Ready-to-Eat)    (Decay)  |
-|                                                                                                    |
-|  [====== PRE-VISUAL WINDOW: UP TO 12.5 DAYS ======]                   [ VISIBLE ROT ]              |
-|  Appearance: Bright Green                         Appearance: Green     Appearance: Brown/Black    |
-|  Inspector: "Looks Fresh, Normal Shelf"                                 Inspector: "Spoiled"       |
-|  KalFresh Model: Detects Chlorophyll Loss & Texture                     KalFresh Model: Waste=100% |
-+----------------------------------------------------------------------------------------------------+
-```
+The dataset is third-party. Check its licence before redistributing the photos.
 
-### The KalFresh Solution
-**KalFresh** bridges this critical gap by extracting **38 computer-vision biomarkers** (perceptual CIE $L^*a^*b^*$ drift, chlorophyll-to-anthocyanin ratios, GLCM texture energy, and spatial necrosis) combined with a **5-head LightGBM machine learning architecture**. It calculates:
-1. **Ripening Stage and Sell-by Window:** predicted stage (1–5) and a sell-by window (Long, Medium, Short, Expired) with one action.
-2. **Produce Quality Score ($0\text{--}100\%$):** Continuous freshness rating.
-3. **Internal Degradation Index ($0\text{--}100\%$):** Pre-visual cellular senescence percentage.
-4. **Remaining Shelf Life (RSL in Days):** Dynamically conditioned on ambient storage temperature ($^\circ\text{C}$).
-5. **Storage Optimization & Days Gained:** Quantifies additional shelf life gained by switching to recommended cold-chain conditions ($10^\circ\text{C}$).
-6. **FEFO Sell-by Windows:** Long (> 7 days): normal stock · Medium (3–7): sell before newer stock · Short (1–3): sell now or use in prepared food · Expired (< 1): remove from sale.
+## How it works
 
----
+1. **Finding the fruit.** The fruit is separated from the background, cropped with padding, padded to a square and resized to 192 × 192 pixels. If no fruit is found, or the fruit fills more than 90 % of the frame, the result is `"Fruit not found in image"`.
+2. **Colour normalisation.** If the background is neutral and bright enough, each colour channel is scaled so the background matches the average training background. If it is not, a warning says colour-based results may be less reliable.
+3. **Features.** 38 numbers are computed from the fruit pixels only (`features.FEATURE_NAMES`):
+   - colour statistics in RGB, HSV (with circular hue) and CIELAB,
+   - colour indices (excess green, excess red, green–red difference),
+   - the share of dark, non-green skin (`dark_skin_pct`; normal Hass darkening, not decay),
+   - spread statistics,
+   - texture (GLCM statistics and the variance of the Laplacian) inside an eroded mask, so the background edge is not counted.
+4. **Stage model.** An ordinal LightGBM model: four binary classifiers for "stage > k".
+5. **Days-left model.** A LightGBM regressor predicts days left at the reference temperature of 20 °C. Days left at temperature T is:
 
-## 2. Scientific & Biophysical Principles
+   `days_left(T) = max(0, prediction_at_20 / Q10 ** ((T − 20) / 10))`
 
-KalFresh models post-harvest senescence using biophysical and photobiological principles:
+6. **Validation.** Both models use early stopping chosen by 5-fold cross-validation grouped by fruit. All photos of one fruit are either in training or in testing, never both: 383 training fruit and 95 test fruit.
 
-### 1. Calibrated CIE $L^*a^*b^*$ Perceptual Drift
-In an 8-bit digital color space, standard RGB channels conflate illumination intensity with chrominance. KalFresh converts images into **CIE $L^*a^*b^*$** perceptual space calibrated against an empirical Stage 1 pristine baseline ($L^*_{\text{ref}}=124.4, a^*_{\text{ref}}=116.9, b^*_{\text{ref}}=152.5$):
-- **$L^*$ (Lightness):** Monotonically decreases as exocarp gloss fades and internal turgor pressure drops ($120.9$ in Stage 1 $\rightarrow$ $76.6$ in Stage 5).
-- **$a^*$ (Chromaticity):** Shifts from green ($117.4$) towards red/brown ($132.4$) as chlorophyll pigment breaks down and anthocyanin accumulates.
-- **$\Delta E$ Perceptual Color Drift:** Euclidean spectral distance quantifying total divergence from fresh exocarp tissue:
-  $$\Delta E = \sqrt{(L^* - L^*_{\text{ref}})^2 + (a^* - a^*_{\text{ref}})^2 + (b^* - b^*_{\text{ref}})^2}$$
+### End of life and censored fruit
 
-### 2. Spectral Senescence & Chlorophyll Indices
-- **Excess Green Index (ExG):** Measures chlorophyll density in outer exocarp cells:
-  $$\text{ExG} = \frac{2G - R - B}{R + G + B} \quad (+0.167 \text{ in Stage 1} \rightarrow -0.050 \text{ in Stage 5})$$
-- **Excess Red Index (ExR):** Quantifies anthocyanin accumulation and phenolic browning:
-  $$\text{ExR} = \frac{1.4R - G}{R + G + B}$$
-- **Browning Ratio:** Captures the ratio of enzymatic browning pigments to active chlorophyll:
-  $$\text{Browning Ratio} = \frac{\text{ExR}}{\text{ExG} + 0.5}$$
-- **Normalized Color Decay Index (CDI):**
-  $$\text{CDI} = \frac{a^* - 116.9}{L^* + 10^{-5}}$$
+A fruit's **end-of-life day** is the first day its stage is 4 or higher. Days left on any photo = end-of-life day − photo day, and never less than 0.
 
-### 3. Micro-Texture & Surface Roughness (GLCM)
-As mesocarp cell walls break down, water transpires through exocarp lenticels, causing exocarp nodulation to flatten and lenticel micro-textures to break down:
-- **GLCM Energy (Uniformity):** Measures textural homogeneity across spatial pixel pairs at $0^\circ$ and distance $d=1$. High in Stage 1 ($0.2551$), dropping monotonically as surface discolors.
-- **GLCM Contrast & Homogeneity:** Captures local contrast variation of peel nodules.
-- **Laplacian Variance:** Computes the second spatial derivative $\nabla^2 I$ to measure high-frequency micro-wrinkling and peel turgidity loss.
+426 fruit reach Stage 4 during the experiment. 52 never do (T10: 26, T20: 13, Tam: 13). Their end of life is unknown, so they are left out of training and of the error metrics (`reports/censored.json`).
 
-### 4. Spatial Necrosis & Decay Heterogeneity
-Ripening is rarely isotropic. Localized damage or early fungal micro-lesions create spatial browning before the overall fruit darkens:
-- **Surface Necrosis Fraction (`dark_skin_pct`):** Measures percentage of foreground pixels crossing necrotic browning thresholds ($a^* > 132$ and $L^* < 85$).
-- **Lightness Percentiles (`p10_l`, `p25_l`, `p90_a`):** Captures localized dark sunken depressions that mean values mask.
-- **Heterogeneity Index:** $(L^*_{\text{std}} \times a^*_{\text{std}}) / 100$ flags mottled, uneven ripening patterns.
+### Q10
 
----
+Q10 is fitted from the training fruit, not taken from the literature:
 
-## 3. System Architecture & Pipeline
+1. Average each storage group's total life (its end-of-life day).
+2. Fit a straight line through log(average life) against temperature.
+3. Q10 = exp(−10 × slope).
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                          KALFRESH END-TO-END PIPELINE                        │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                      │
-                         [ Produce Image (JPG/PNG) ]
-                                      │
-                                      ▼
-             ┌─────────────────────────────────────────────────┐
-             │       Adaptive Foreground Fruit Segmentation    │
-             │   (Otsu Thresholding + Morphological Closing)   │
-             └─────────────────────────────────────────────────┘
-                                      │
-                                      ▼
-             ┌─────────────────────────────────────────────────┐
-             │    Computer Vision Feature Extraction Engine    │
-             │   38 Biomarkers: CIE Lab, HSV, RGB, Texture,    │
-             │   Spectral Indices, Spatial Necrosis Fractions  │
-             └─────────────────────────────────────────────────┘
-                                      │
-                    ┌─────────────────┴─────────────────┐
-                    │                                   │
-                    ▼                                   ▼
-   ┌─────────────────────────────────┐ ┌─────────────────────────────────┐
-   │    Pre-Visual Heatmap Engine    │ │   Multi-Head LightGBM Bundle    │
-   │  Pixel-wise ΔE Baseline Distance│ │  [1] Stage Classifier (1–5)     │
-   │  JET Color Mapping & RGB Blend  │ │  [2] Base RSL Regressor         │
-   └─────────────────────────────────┘ │  [3] Temp-Conditioned RSL Reg   │
-                    │                  │  [4] Degradation Regressor (%)  │
-                    │                  │  [5] Quality Score Regressor (%)│
-                    │                  └─────────────────────────────────┘
-                    │                                   │
-                    │                                   ▼
-                    │                  ┌─────────────────────────────────┐
-                    │                  │  Environmental Microclimate     │
-                    │                  │  Conditioning (Temp °C, RH %)   │
-                    │                  │  + Biological Q10 Kinetics      │
-                    │                  └─────────────────────────────────┘
-                    │                                   │
-                    └─────────────────┬─────────────────┘
-                                      │
-                                      ▼
-             ┌─────────────────────────────────────────────────┐
-             │      Dynamic FEFO Supply Chain Decision Engine  │
-             │  * Sell-by Window (Long/Medium/Short/Expired)   │
-             │  * Storage Recommendation (Target: 10°C)        │
-             │  * Days Gained Calculation (+Δ Days)            │
-             │  * One action per sell-by window                │
-             └─────────────────────────────────────────────────┘
-                                      │
-                    ┌─────────────────┴─────────────────┐
-                    │                                   │
-                    ▼                                   ▼
-   ┌─────────────────────────────────┐ ┌─────────────────────────────────┐
-   │ Interactive Streamlit Dashboard │ │   Machine-Readable JSON API     │
-   │ Dual-Theme (Dark/Light), Metric │ │   For IoT Edge Scanners, Conveyors│
-   │ Cards, Heatmap & Biomarkers     │ │   & Warehouse ERP Integration   │
-   └─────────────────────────────────┘ └─────────────────────────────────┘
-```
+From 343 training fruit, **Q10 = 2.080**. Because the Tam temperature is assumed, `reports/q10_sensitivity.json` shows how Q10 changes with that assumption:
 
----
+| Assumed room temperature | 21 °C | 22 °C | 23 °C | 24 °C | 25 °C |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Q10 | 2.306 | 2.191 | 2.080 | 1.978 | 1.885 |
 
-## 4. Computer Vision Biomarker Taxonomy (38 Features)
+## Output
 
-All 38 extracted features are cached into Apache Parquet (`data/avocado_features.parquet`) for instantaneous model training and sub-50ms inference:
+### Sell-by windows
 
-| Category | Feature Name | Mathematical / Algorithmic Definition | Biophysical Significance |
+| Days left | Window | Action |
+| :--- | :--- | :--- |
+| more than 7 | Long | Normal stock |
+| 3 to 7 | Medium | Sell before newer stock (FEFO priority) |
+| 1 to under 3 | Short | Sell now or use in prepared food |
+| under 1 | Expired | Remove from sale |
+
+**Early warning.** If the fruit still looks unripe (Stage 1 or 2) but has 3 days or fewer left, the result flags it: "Looks unripe, but forecast to reach end of shelf life within N days."
+
+### Temperature range and warnings
+
+Temperatures from 0 to 50 °C are accepted; anything else is an error. The result carries a `warnings` list:
+
+- **Above 40 °C:** "Above 40 °C is far outside the tested range (10–23 °C). This shelf-life estimate is unreliable and the fruit may be heat-damaged. Move it to cool storage now."
+- **Below 5 °C:** "Below 5 °C avocados can suffer chilling injury. This estimate does not account for cold damage."
+- **Outside 10–23 °C:** "Temperature outside the tested range (10–23 °C); estimate is extrapolated." The result also sets `"extrapolated": true`.
+
+### Input checks
+
+- No fruit found → `{"error": "Fruit not found in image"}`.
+- More than 5 of the 38 features outside the 0.5–99.5 percentile range of the training photos → `{"error": "This image is unlike the training photos (lighting, background or framing). No forecast given."}`. This refuses 53 of the 2,654 labelled held-out dataset photos. It also refuses three of the five photos in `give_as_inputs_to_test/` (avo_1, avo_4, avo_5).
+- In the app, uploads over 10 MB or 25 megapixels are refused. Uploaded images are analysed in memory and not saved.
+- The model file is checked against `models/model_bundle.sha256` before loading. If the hash does not match, the model is not loaded.
+
+## Results
+
+All numbers below are copied from `reports/metrics.md` by `scripts/sync_readme_metrics.py`. Do not edit them by hand.
+
+<!-- METRICS:START -->
+All numbers below were produced by `python evaluate.py` (bundle trained 2026-12-10T19:45:36+00:00, Q10 = 2.080). Photo-level results go through `predict()`; photos it refuses are counted and left out of the error metrics.
+
+Colour references (background colour, Stage 1 CIELAB mean, ΔE scale) come from the main training split and are reused in every fold; the models are retrained per fold.
+
+### Grouped 5-fold cross-validation (by fruit)
+
+| Metric | Mean ± std |
+| :--- | :--- |
+| Exact stage accuracy | 65.6 ± 2.1 % |
+| Stage MAE | 0.358 ± 0.024 |
+| Quadratic weighted kappa | 0.904 ± 0.009 |
+| Days-left MAE (days) | 0.95 ± 0.03 |
+| Days-left RMSE (days) | 1.43 ± 0.06 |
+
+Photos refused by `predict()` across folds: 287 of 14140.
+
+### Leave one storage group out
+
+| Held-out group | Days-left MAE (days) | Stage accuracy |
+| :--- | :--- | :--- |
+| T10 (10 °C) | 3.09 | 54.2 % |
+| T20 (20 °C) | 0.71 | 63.4 % |
+| Tam (23 °C) | 0.53 | 61.9 % |
+
+### Baselines (same folds, same target)
+
+| Method | Days-left MAE, all photos | Days-left MAE, Stage 1–2 photos |
+| :--- | :--- | :--- |
+| KalFresh | 0.95 | 1.44 |
+| date_only | 0.90 | 1.51 |
+| hue_only | 1.10 | 1.68 |
+
+Date-only uses the day of the experiment and the storage temperature (no photo). Hue-only uses the circular mean hue and the storage temperature. 13853 photos.
+
+**KalFresh does not beat the date-only baseline on days-left MAE.**
+
+### Per photo vs per fruit-day (sides a and b averaged)
+
+| Unit | Stage accuracy | Days-left MAE | n |
 | :--- | :--- | :--- | :--- |
-| **CIE $L^*a^*b^*$ Perceptual** | `l_mean`, `l_std` | Mean & std dev of CIE Lightness channel | Tracks exocarp dulling, moisture loss, and darkening |
-| | `a_mean`, `a_std` | Mean & std dev of CIE Chromaticity $a^*$ | Measures chlorophyll loss and red/brown anthocyanin shift |
-| | `b_mean`, `b_std` | Mean & std dev of CIE Chromaticity $b^*$ | Measures yellow carotenoid expression during ripening |
-| | `chroma` | $\sqrt{(a^*)^2 + (b^*)^2}$ | Total color saturation in perceptual space |
-| | `delta_e` | $\sqrt{\Delta L^2 + \Delta a^2 + \Delta b^2}$ vs Stage 1 Baseline | Total perceptual color drift from freshly harvested state |
-| **RGB Colorimetry** | `mean_r`, `mean_g`, `mean_b` | Mean intensity in red, green, blue channels | Primary broad-band surface reflectance |
-| | `std_r`, `std_g`, `std_b` | Spatial standard deviation across channels | Surface color heterogeneity and mottling |
-| | `norm_r`, `norm_g`, `norm_b`| $C / (R + G + B)$ | Normalized chromaticity invariant to lighting intensity |
-| | `rg_ratio` | $(R + 10^{-5}) / (G + 10^{-5})$ | Red-to-green reflectance ratio |
-| **HSV Color Space** | `h_mean`, `h_std` | Hue angle distribution center and spread | Direct angular color tone shift ($120^\circ \rightarrow 30^\circ$) |
-| | `s_mean`, `s_std` | Saturation distribution | Color vividness decline during senescence |
-| | `v_mean`, `v_std` | Value (perceived brightness) distribution | Surface reflectivity decline |
-| **Spectral Senescence** | `exg` | $(2G - R - B) / (R + G + B)$ | Excess Green Index (outer chlorophyll density) |
-| | `exr` | $(1.4R - G) / (R + G + B)$ | Excess Red Index (phenolic browning accumulation) |
-| | `ndci` | $(R - G) / (R + G + 10^{-5})$ | Normalized Difference Chlorophyll / Carotenoid Index |
-| | `browning_ratio` | $\text{ExR} / (\text{ExG} + 0.5)$ | Senescence browning vs active chlorophyll balance |
-| | `color_decay_index` | $(a^* - 116.9) / (L^* + 10^{-5})$ | Normalized senescence progression velocity |
-| **Spatial Necrosis** | `dark_skin_pct` | Fraction of pixels with $a^* > 132 \land L^* < 85$ | Percentage of exocarp exhibiting active necrosis/lesions |
-| | `p10_l`, `p25_l`, `p90_a` | 10th/25th percentile $L^*$ and 90th percentile $a^*$ | Detects early sunken necrotic spots on green peel |
-| | `heterogeneity_index` | $(L^*_{\text{std}} \times a^*_{\text{std}}) / 100$ | Quantifies mottled, patchy discoloration across surface |
-| **Micro-Texture** | `glcm_energy` | $\sum_{i,j} P(i,j)^2$ from GLCM at $d=1, \theta=0$ | Measures texture uniformity; drops as lenticels flatten |
-| | `glcm_contrast` | $\sum_{i,j} \|i - j\|^2 P(i,j)$ | Micro-surface local contrast between peel nodules |
-| | `glcm_homogeneity` | $\sum_{i,j} \frac{P(i,j)}{1 + \|i - j\|}$ | Closeness of element distribution in GLCM to diagonal |
-| | `laplacian_var` | $\text{Var}(\nabla^2 I)$ | Exocarp micro-roughness and wrinkling from turgor loss |
+| Photo | 65.6 % | 0.95 | 13853 |
+| Fruit-day | 64.0 % | 0.91 | 7042 |
 
----
+### Stage 1–2 photos (fruit that still look unripe)
 
-## 5. Ground Truth Formulation & Multi-Task Targets
+- Days-left MAE: 1.44 days (5195 photos)
+- Fruit whose end-of-life day is predicted within ±2 days: 85.0 % of 426 fruit
 
-KalFresh was developed and validated on the **Hass Avocado Ripening Photographic Dataset**, comprising **13,604 high-resolution images** tracked longitudinally across **410 individual fruit specimens** over 26 days across three controlled storage cohorts:
-- `T10`: $10.0^\circ\text{C}$ cold storage (long shelf-life regime)
-- `T20`: $20.0^\circ\text{C}$ standard room temperature (medium shelf-life regime)
-- `Tam`: Ambient fluctuating room storage ($22\text{--}25^\circ\text{C}$, accelerated senescence)
+### FEFO vs FIFO simulation (held-out fruit)
 
-### 1. Ground Truth Remaining Shelf Life (RSL in Days)
-For every individual avocado specimen $i$ on day $t$, ground truth RSL is derived longitudinally from the exact day specimen $i$ reached Stage 5 (decay/spoilage onset):
-$$\text{RSL}_{i,t} = \max\left(0, \text{Day}_{\text{Stage 5 Onset}, i} - \text{Day}_{i,t}\right)$$
+60 simulated days, 10 arrivals and 8 sales per day, 20 seeds, pool of 83 held-out fruit that reach end of life. A fruit still unsold on its end-of-life day is waste.
 
-### 2. Internal Degradation Severity Index ($0\text{--}100\%$)
-Quantifies the percentage of cellular lifespan consumed:
-$$\text{Degradation Index}_{i,t} = \min\left(100.0, \frac{\text{Day}_{i,t}}{\text{Day}_{\text{Stage 5 Onset}, i}} \times 100\right)$$
+| Policy | Waste % (mean ± std) |
+| :--- | :--- |
+| FIFO | 10.5 ± 0.5 |
+| FEFO (KalFresh days left) | 6.3 ± 0.7 |
 
-### 3. Commercial Produce Quality Score ($0\text{--}100\%$)
-Standardized retail rating where $100\%$ is pristine, firm-intact produce and $0\%$ is complete unmarketable breakdown:
-$$\text{Quality Score}_{i,t} = \max\left(0.0, \min\left(100.0, 100.0 - \text{Degradation Index}_{i,t}\right)\right)$$
+Relative waste reduction: 39.9 %.
 
-### 4. Ripening Stages & Organoleptic States
-- **Stage 1 (Underripe):** Hard exocarp, firmness $> 120\text{ N}$. High chlorophyll, pristine cell turgidity.
-- **Stage 2 (Breaking):** Pre-visual softening initiated; firmness $60\text{--}120\text{ N}$. Exocarp visually remains green to human eyes, but internal pectolysis has begun.
-- **Stage 3 (Firm-Ripe):** Early edible stage; firmness $30\text{--}60\text{ N}$. Moderate yielding to thumb pressure.
-- **Stage 4 (Optimal Ripe):** Ready-to-eat organoleptic peak; firmness $10\text{--}30\text{ N}$. Rich flavor, yielding exocarp.
-- **Stage 5 (Overripe / Decay):** Senescent; firmness $< 10\text{ N}$. Vascular browning, rancid off-flavors, necrotic peel lesions.
+### Perceptibility of the Stage 1 → 2 change
 
----
+ΔE (CIELAB) between each fruit's last Stage 1 day and first Stage 2 day (426 fruit): median 3.78, IQR 2.54–5.41; 20.4 % below the just-noticeable difference ΔE 2.3.
 
-## 6. Quantitative Benchmarks & Evaluation Results
+### Colour robustness (held-out photos)
 
-Evaluated on held-out avocado specimens strictly partitioned at the **individual fruit level** (**Zero Data Leakage**: 10,870 training images across 328 avocados; 2,734 test images across 82 unseen avocados):
+| Condition | Stage acc. (norm.) | Days MAE (norm.) | Stage acc. (no norm.) | Days MAE (no norm.) | Refused (norm. / no norm.) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| none_1 | 66.5 % | 0.95 | 65.5 % | 0.93 | 53 / 87 |
+| brightness_0.8 | 66.8 % | 0.95 | 62.5 % | 1.55 | 48 / 979 |
+| brightness_1.2 | 59.6 % | 1.08 | 54.8 % | 1.20 | 151 / 309 |
+| colour_temperature_0.9 | 66.3 % | 0.98 | 38.9 % | 1.91 | 49 / 333 |
+| colour_temperature_1.1 | 66.2 % | 0.93 | 40.8 % | 1.71 | 53 / 569 |
 
-### Overall System Benchmark Summary
+Brightness factors scale all channels; colour-temperature factors scale blue by the factor and red by its mirror (e.g. 1.1 → blue × 1.1, red × 0.9).
+<!-- METRICS:END -->
 
-| Metric | Score | Industry Benchmark / Interpretation |
-| :--- | :--- | :--- |
-| **Stage Accuracy (±1 Tolerance)** | **97.29%** | Post-harvest industry standard grading tolerance |
-| **Exact Stage Accuracy** | **67.70%** | 5-class balanced multiclass classification |
-| **Stage Macro F1-Score** | **0.6713** | Uniform performance across all ripening stages |
-| **Pre-Visual (Stages 1 & 2) Accuracy** | **79.07% (99.50% tol)** | Near-zero false negatives during the pre-visual window |
-| **Base RSL MAE (Image Only)** | **2.46 Days** | High predictive power ($R^2 = 0.7094, \text{RMSE} = 3.33\text{d}$) |
-| **Temp-Conditioned RSL MAE** | **1.67 Days** | Significant error drop when incorporating storage temp ($R^2 = 0.8668$) |
-| **Produce Quality Score MAE** | **8.52%** | High linear fit across all commercial quality tiers ($R^2 = 0.8739$) |
-| **Internal Degradation Index MAE** | **8.52%** | Strong cellular breakdown correlation ($R^2 = 0.8739$) |
-| **Average Early Warning Buffer** | **12.5 Days** | Advance warning notice before Stage 5 rot appears |
-| **Supply Chain Food Waste Reduction** | **34.4% Mitigated** | Dynamic FEFO vs Static FIFO baseline simulation |
+## Usage
 
-### Per-Class Classification Report (Held-Out Test Set)
+Requires Python 3.11 (tested with 3.11.16).
 
-```text
-               precision    recall  f1-score   support
-
-  1-Underripe      0.853     0.893     0.872       616
-   2-Breaking      0.631     0.624     0.628       378
-   3-FirmRipe      0.631     0.643     0.637       518
-4-OptimalRipe      0.567     0.578     0.572       630
-   5-Overripe      0.675     0.622     0.647       592
-
-     accuracy                          0.677      2734
-    macro avg      0.671     0.672     0.671      2734
- weighted avg      0.676     0.677     0.676      2734
-```
-
-### Multiclass Confusion Matrix
-Errors are almost strictly confined to adjacent ripening phases ($\pm 1$ stage), proving continuous natural transition without catastrophic misclassifications:
-
-```text
-Actual \ Predicted   1-Underripe  2-Breaking  3-FirmRipe  4-OptimalRipe  5-Overripe
-1-Underripe                 550          64           2              0           0
-2-Breaking                   95         236          44              3           0
-3-FirmRipe                    0          68         333             82          35
-4-OptimalRipe                 0           3         121            364         142
-5-Overripe                    0           3          28            193         368
-```
-
-### Pre-Visual Early Warning Performance
-- **Pre-Visual Subset (Stages 1 & 2):** Produce that appears outwardly green and pristine to human inspectors.
-- **Exact Accuracy:** $79.07\%$
-- **$\pm 1$ Stage Tolerance:** $99.50\%$
-- **RSL Error within Window:** $3.52\text{ days}$
-- **Advance Warning Notice:** **12.5 Days** average buffer before visible Stage 5 spoilage manifests, providing ample runway for supply chain rerouting.
-
-### FIFO vs FEFO Supply Chain Simulation
-Under a simulated commercial retail warehouse lot ($N=2,734$ produce observations):
-- **Traditional Static FIFO Shrink:** $21.7\%$ unmitigated waste (produce spoils while newer stock is sold).
-- **Dynamic FEFO Residual Shrink:** $14.2\%$ waste.
-- **Total Shrink Mitigated:** **34.4% Food Waste Reduction** achieved through automated price markdowns and kitchen conversion before senescence.
-
----
-
-## 7. Environmental Storage Conditioning & Biological Kinetics
-
-Produce shelf life is not fixed; it is intrinsically linked to environmental microclimates. KalFresh incorporates real-time environmental conditioning:
-
-### 1. Empirical Conditioning Range
-The dataset experimentally documents three distinct temperature regimes: $10^\circ\text{C}$ (`T10`), $20^\circ\text{C}$ (`T20`), and $23^\circ\text{C}$ ambient (`Tam`). For temperatures within this nominal range ($10^\circ\text{C}\text{--}23^\circ\text{C}$), the dedicated `temp_rsl_reg` model directly predicts RSL with **1.67 days MAE**.
-
-### 2. Biological $Q_{10}$ Respiration Kinetics
-For storage temperatures outside the nominal training range (e.g. elevated tropical retail displays at $28^\circ\text{C}$ or walk-in chillers at $6^\circ\text{C}$), KalFresh applies the biological **Arrhenius $Q_{10}$ temperature coefficient**:
-$$\text{Decay Multiplier} = Q_{10}^{\frac{T_{\text{current}} - 23.0}{10.0}} \quad (\text{where } Q_{10} = 2.0)$$
-$$\text{RSL}_{\text{extrapolated}} = \frac{\text{RSL}_{\text{ambient}}}{\text{Decay Multiplier}}$$
-
-### 3. Recommended Storage Target & Days Gained
-- **Temperature Target:** $10.0^\circ\text{C}$ (validated cold-storage trial baseline).
-- **Potential Benefit ($\Delta \text{ Days Gained}$):**
-  $$\Delta \text{ Days} = \max\left(0, \text{RSL}_{\text{recommended}} - \text{RSL}_{\text{current}}\right)$$
-
----
-
-## 8. Dynamic FEFO Inventory Routing Policy
-
-KalFresh maps the predicted days left to a sell-by window; the window alone decides the action:
-
-| Sell-by Window | Days Left | Action |
-| :--- | :--- | :--- |
-| **Long** | > 7 | Normal stock |
-| **Medium** | 3 – 7 | Sell before newer stock (FEFO priority) |
-| **Short** | 1 – 3 | Sell now or use in prepared food |
-| **Expired** | < 1 | Remove from sale |
-
----
-
-## 9. Interactive Streamlit Web Dashboard
-
-The web dashboard (`app.py`) provides a clean interface for inventory managers and retail quality inspectors. Uploaded images are analysed in memory and not saved.
-
-### Key UI Features
-- **Avocado Freshness Report Card:**
-  - $104\times104\text{px}$ rounded produce image thumbnail with smooth aspect ratio fitting.
-  - Header with title, subtitle, and green pill badge (*"Illustrative prediction"*).
-  - Dual-metric layout: **Sell-by window** and **Days left** at the current storage temperature.
-  - "Current environment" card (temperature).
-  - "Recommended target" card ($10^\circ\text{C}$).
-  - "Potential benefit of switching storage conditions" card highlighting $+\Delta\text{ days}$ additional shelf life gained.
-- **Instant Reactive Dual-Theme Engine:**
-  - Instant, one-click toggle between **🌙 Dark Mode** and **☀️ Light Mode** using `st.rerun` without browser reload.
-  - Deep dark theme with pure `#000000` canvas and `#0B0D11` panel cards.
-  - Complete CSS overrides for number inputs, dropdowns, and file dropzones preventing white-box visual glitches.
-  - Built with `st.html` for zero code-block leaks.
-- **Flexible Produce Input:**
-  - Choose sample avocados from the dataset across all 5 ripening stages.
-  - Upload arbitrary custom photos (JPG/PNG).
-  - Temperature control.
-- **Scientific Deep-Dive Drawer (Collapsible Expander):**
-  - **Tab 1 (Colour-change map):** The photo next to a map of surface colour change relative to a fresh reference.
-  - **Tab 2 (Biomarkers Table):** Interactive data table displaying 7 key CV biomarkers (CIE $L^*$, $a^*$, $\Delta E$, ExG, ExR, GLCM Energy, Laplacian Roughness).
-  - **Tab 3 (Sell-by Window):** The sell-by window and its action.
-
----
-
-## 10. CLI & Machine-Readable IoT/JSON API
-
-KalFresh supports fully automated command-line execution for integration into conveyor belt cameras, smart cold-room IoT microcontrollers, and retail ERP systems.
-
-### CLI Usage Examples
 ```bash
-# Analyze a sample fruit with custom storage microclimate
-python predict.py --sample 2 --temp 28.0
-
-# Analyze an arbitrary image file
-python predict.py --image "Hass Avocado Ripening Photographic Dataset/Avocado Ripening Dataset/T20_d03_001_a_2.jpg" --temp 24.0
-
-# Export structured JSON for IoT / ERP integration
-python predict.py --sample 1 --temp 22.0 --json
+python -m venv .venv
+.venv/Scripts/activate            # Windows; on macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-### Formatted Terminal Output
-```text
-====================================================================
- AVOCADO RIPENING AND SHELF-LIFE REPORT
-====================================================================
-Image:             T10_d01_002_a_1.jpg
-Ripening Stage:    Stage 1 - Underripe
-Days Left:         5.6 days (at 28.0 °C)
-Sell-by Window:    Medium - Sell before newer stock (FEFO priority)
---------------------------------------------------------------------
- STORAGE RECOMMENDATION:
-  Current Storage:     28.0 °C -> 5.6 days left
-  Recommended Storage: 10.0 °C -> 20.4 days left
-  Days Gained:         +14.8
-  Note:                Moving the fruit from 28.0 °C to the recommended 10.0 °C is estimated to add 14.8 days of shelf life.
---------------------------------------------------------------------
- IMAGE FEATURES:
-  * cie_lightness_L               : 140.4
-  * cie_chromaticity_a            : 114.4
-  * delta_e_color_drift           : 16.2
-  * excess_green_chlorophyll      : 0.178
-  * excess_red_browning           : 0.099
-  * browning_ratio                : 0.146
-  * surface_necrosis_dark_skin_pct    : 0.6
-  * texture_energy                : 0.2551
-  * surface_roughness_laplacian   : 1092.6
-====================================================================
+### App
+
+```bash
+streamlit run app.py
 ```
 
-### Machine-Readable JSON Schema (`--json`)
+### Command line
+
+```bash
+python predict.py --image give_as_inputs_to_test/avo_2.jpeg --temp 23 --json
+python predict.py --file T20_d01_001_a_1 --temp 20        # a dataset photo, exact File Name
+python predict.py --sample 1 --group T20 --temp 20        # first photo of fruit 1 in group T20
+```
+
+Real output of the first command:
+
 ```json
 {
-  "image_path": ".../T10_d01_002_a_1.jpg",
-  "ripening_stage": 1,
-  "ripening_stage_name": "Underripe",
-  "days_left": 5.6,
+  "image_path": "give_as_inputs_to_test/avo_2.jpeg",
+  "ripening_stage": 2,
+  "ripening_stage_name": "Breaking",
+  "days_left": 3.3,
+  "temperature_c": 23.0,
+  "extrapolated": false,
   "sell_window": "Medium",
   "action": "Sell before newer stock (FEFO priority)",
   "early_warning": false,
-  "early_warning_text": "Looks unripe, but forecast to reach end of shelf life within 5.6 days.",
-  "quality_score_pct": 95.8,
-  "internal_degradation_index_pct": 4.2,
-  "surface_dark_skin_pct": 0.6,
-  "storage_analysis": {
-    "current_conditions": {
-      "temperature_c": 28.0,
-      "estimated_rsl_days": 5.6,
-      "is_out_of_dataset_range": true,
-      "range_explanation": "Current temperature (28.0 °C) is outside the tested range (10–23 °C); the estimate is extrapolated."
-    },
-    "recommended_conditions": {
-      "temperature_c": 10.0,
-      "estimated_rsl_days": 20.4,
-      "additional_days_gained": 14.8,
-      "recommendation_summary": "Moving the fruit from 28.0 °C to the recommended 10.0 °C is estimated to add 14.8 days of shelf life."
-    }
-  },
-  "cv_biomarkers": {
-    "cie_lightness_L": 140.4,
-    "cie_chromaticity_a": 114.4,
-    "delta_e_color_drift": 16.2,
-    "excess_green_chlorophyll": 0.178,
-    "excess_red_browning": 0.099,
-    "browning_ratio": 0.146,
-    "surface_necrosis_dark_skin_pct": 0.6,
-    "texture_energy": 0.2551,
-    "surface_roughness_laplacian": 1092.6
+  "early_warning_text": "Looks unripe, but forecast to reach end of shelf life within 3.3 days.",
+  "recommended_storage_c": 10.0,
+  "days_at_recommended": 8.7,
+  "days_gained": 5.3,
+  "recommendation_text": "Moving the fruit from 23.0 °C to the recommended 10.0 °C is estimated to add 5.3 days of shelf life.",
+  "warnings": [],
+  "features": {
+    "lightness_L": 41.303,
+    "red_green_a": -8.084,
+    "colour_distance_deltaE": 6.941,
+    "excess_green_index": 0.141,
+    "excess_red_index": 0.119,
+    "dark_skin_pct": 25.508,
+    "texture_energy": 0.359,
+    "fine_texture_laplacian": 584.744
   }
 }
 ```
 
----
+### Rebuild everything
 
-## 11. Repository Structure & Codebase Manifest
-
-The codebase is organized into clean, modular components:
-
-```
-KalFresh_NorthSouth/
-├── dataset.py            # Dataset ingestion, longitudinal RSL calculation, multithreaded Parquet feature caching
-├── features.py           # 38 CV biomarker extraction (CIE Lab, HSV, RGB, GLCM texture, spatial decay, heatmap)
-├── train.py              # 5-head LightGBM training (Stage Classifier, Base RSL, Temp RSL, Degradation, Quality)
-├── predict.py            # End-to-end inference engine with storage conditioning, biological kinetics & FEFO routing
-├── evaluate.py           # Comprehensive evaluation suite, confusion matrix & FIFO vs FEFO simulation
-├── app.py                # Interactive Streamlit dashboard with Avocado Freshness Report & Dark/Light mode
-├── requirements.txt      # Dependency specification
-├── models/
-│   └── model_bundle.joblib  # Serialized 5-model bundle and validation metrics
-├── data/
-│   └── avocado_features.parquet # Cached 38-feature dataset (13,604 rows)
-└── Hass Avocado Ripening Photographic Dataset/ # Longitudinal ripening imagery and metadata
-```
-
----
-
-## 12. Installation & Step-by-Step Quickstart
-
-### Prerequisites
-- Python 3.11 (tested with Python 3.11.16; exact package versions are pinned in `requirements.txt`)
-- Git
-
-### Step 1: Clone Repository & Create Virtual Environment
 ```bash
-git clone https://github.com/Tannuuuu/KalFresh_NorthSouth.git
-cd KalFresh_NorthSouth
-
-# Create virtual environment
-python -m venv venv
-
-# Activate virtual environment
-# Windows (PowerShell):
-.\venv\Scripts\Activate.ps1
-# Windows (CMD):
-.\venv\Scripts\activate.bat
-# Linux / macOS:
-source venv/bin/activate
+pip install -r requirements-dev.txt
+python dataset.py                         # features -> data/avocado_features.parquet, data/feature_refs.json
+python train.py                           # models -> models/model_bundle.joblib, reports/censored.json, reports/q10_sensitivity.json
+python scripts/write_bundle_hash.py       # models/model_bundle.sha256
+python evaluate.py                        # reports/metrics.json, reports/metrics.md
+python scripts/sync_readme_metrics.py     # copies the metrics into this README
+pytest -q
 ```
 
-### Step 2: Install Dependencies
-```bash
-pip install -r requirements.txt
-```
+### Package versions
 
-### Step 3: Extract Features & Cache Dataset
-Extracts all 38 computer-vision biomarkers across 13,604 images using multi-threaded CPU workers and caches to Apache Parquet:
-```bash
-python dataset.py
-```
+From `requirements.txt`:
 
-### Step 4: Train 5-Head Machine Learning Models
-Trains the Ripening Stage Classifier, Base RSL Regressor, Temperature-Conditioned RSL Regressor, Degradation Regressor, and Quality Regressor, saving the bundle to `models/model_bundle.joblib`:
-```bash
-python train.py
-```
+- opencv-python-headless 5.1.0.95
+- numpy 2.4.6
+- pandas 3.1.2
+- openpyxl 3.1.5
+- pyarrow 26.0.1
+- scikit-learn 1.9.1
+- scikit-image 0.26.0
+- lightgbm 4.7.0
+- joblib 1.6.0
+- streamlit 1.68.0
+- pillow 13.0.0
 
-### Step 5: Run Evaluation & Supply Chain Simulation
-Generates the quantitative evaluation report, per-class classification metrics, confusion matrix, and FIFO vs FEFO food waste mitigation impact:
-```bash
-python evaluate.py
-```
+Development tools (in `requirements-dev.txt`): pytest 9.2.0, pip-audit 2.9.0, ruff 0.14.0.
 
-### Step 6: Test CLI Inference
-```bash
-python predict.py --sample 2 --temp 28.0
-```
+## Repository layout
 
-### Step 7: Launch Interactive Web Dashboard
-```bash
-streamlit run app.py
-```
-Open [http://localhost:8501](http://localhost:8501) or visit the live deployment at [https://kalfresh-northsouthgit.streamlit.app/](https://kalfresh-northsouthgit.streamlit.app/) in your browser to inspect produce, test storage microclimates, view degradation heatmaps, and toggle between Dark and Light mode.
+| Path | What it is |
+| :--- | :--- |
+| `config.py` | All constants (temperatures, thresholds, sell windows, messages) |
+| `features.py` | Fruit finding, colour normalisation, the 38 features, colour-change map |
+| `dataset.py` | Targets, fruit-level split, feature table and colour references |
+| `ordinal.py` | Ordinal stage model and grouped early stopping |
+| `train.py` | Q10 fit and model training; saves the bundle |
+| `predict.py` | `predict()` and the command line |
+| `evaluate.py` | All reported metrics |
+| `safety.py` | HTML escaping and the upload size check |
+| `app.py` | Streamlit app |
+| `scripts/` | Bundle hash, README metrics sync, baseline recorder |
+| `reports/` | Metrics, per-phase check outputs, audit output |
+| `tests/` | pytest suite |
 
----
+## Licence
 
-## 13. Scientific References & Citations
-
-1. **Hass Avocado Ripening Photographic Dataset:** Longitudinal post-harvest image series of Hass avocados across controlled temperature regimes ($10^\circ\text{C}, 20^\circ\text{C}, \text{Ambient}$).
-2. **Arrhenius & $Q_{10}$ Respiration Kinetics:** Kays, S. J., & Paull, R. E. (2004). *Postharvest Biology*. Exbury Press.
-3. **CIE $L^*a^*b^*$ Perceptual Colorimetry:** International Commission on Illumination (CIE). *Colorimetry — Part 4: 1976 $L^*a^*b^*$ Colour Spaces*.
-4. **Gray-Level Co-occurrence Matrix (GLCM) Texture Analysis:** Haralick, R. M., Shanmugam, K., & Dinstein, I. (1973). *Textural Features for Image Classification*. IEEE Transactions on Systems, Man, and Cybernetics.
-5. **FEFO Inventory Routing Principles:** Tromp, S. O., et al. (2012). *The impact of First-Expired, First-Out on food waste and availability in retail*. International Journal of Production Economics.
-
----
-
-<p align="center">
-  <b>KalFresh · Built for IIT Bombay Computer Vision AI Hackathon</b><br>
-  <i>Empowering resilient, data-driven food supply chains with non-invasive computer vision.</i>
-</p>
+The code is under the MIT licence (`LICENSE`). The dataset is third-party; see *Dataset*.

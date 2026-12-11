@@ -234,6 +234,13 @@ def compute_features(img: np.ndarray, mask: np.ndarray, ref_lab) -> dict:
     l_std, a_std = float(l_ch.std()), float(a_ch.std())
     ref = np.asarray(ref_lab, np.float64)
 
+    # Colour indices: exg (excess green), exr (excess red), ndci (green-red normalised
+    # difference), rg_ratio, browning_ratio (exr relative to exg).
+    # Statistics: color_decay_index (a* shift from the Stage 1 reference, divided by L*),
+    # heterogeneity_index (product of L* and a* spreads), percentiles of L* and a*.
+    # dark_skin_pct: share of fruit pixels that are dark and not green (normal Hass skin
+    # darkening, not decay). Texture (texture_features): GLCM statistics and laplacian_var
+    # (fine texture: variance of the Laplacian inside the eroded mask).
     feats = {
         'mean_r': mean_r, 'mean_g': mean_g, 'mean_b': mean_b,
         'std_r': float(r.std()), 'std_g': float(g.std()), 'std_b': float(b.std()),

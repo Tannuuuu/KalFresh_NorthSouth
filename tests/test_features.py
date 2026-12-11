@@ -6,7 +6,6 @@ REFS = {"ref_lab": [50.0, -10.0, 20.0], "bg_ref_bgr": [200.0, 200.0, 200.0], "de
 
 def _synthetic_fruit(bg, seed=0):
     """Textured dark-green ellipse on the given background (H x W x 3 uint8)."""
-    rng = np.random.default_rng(seed)
     h, w = 400, 300
     img = bg.copy()
     yy, xx = np.mgrid[0:h, 0:w]

@@ -45,8 +45,7 @@ def image_path_for(file_name: str) -> str:
     return os.path.join(IMAGE_DIR, f"{file_name}.jpg")
 
 
-TARGET_COLUMNS = ["Onset_Day_5", "End_Of_Life_Day", "RSL", "storage_temp",
-                  "Degradation_Index", "Quality_Score", "Quality_Grade"]
+TARGET_COLUMNS = ["End_Of_Life_Day", "RSL", "storage_temp"]
 
 
 def add_targets(df: pd.DataFrame) -> pd.DataFrame:
