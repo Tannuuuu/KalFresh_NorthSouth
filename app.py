@@ -1,15 +1,12 @@
 """
-KalFresh - AI-Powered Produce Freshness & Shelf-Life Prediction Dashboard
-Predicting the Unseen: Pre-Visual Food Waste Mitigation
-IIT Bombay Computer Vision AI Hackathon
+app.py - Streamlit app for KalFresh.
 
-Premium Food-Tech SaaS Interface:
-- Pure st.html rendering for custom cards: 100% immune to markdown code-block leaks
-- Color Palette: Warm off-white (#FAF9F5), Forest green (#1B4332, #2D6A4F), Soft sage (#52B788, #E8F0EA), Crisp black (#111827)
-- Guaranteed 100% black text on all labels, radios, inputs, and widgets (fixes invisible white text issue)
-- Native top tabs for seamless, instant switching: Analyze Freshness, Home & Overview, and About & Architecture
-- LightGBM models on colour and texture features, colour-change map, sell-by windows
-- Uploads are decoded in memory with cv2.imdecode and never written to disk
+Takes an avocado photo (an upload or a held-out dataset sample) and a storage temperature,
+runs predict.predict() on it, and shows the predicted ripening stage, the days left until
+the end of shelf life, the sell-by window and its action, any warnings, the effect of moving
+the fruit to the recommended 10 °C, a colour-change map and a few image features.
+Uploads are decoded in memory and never written to disk.
+Run: streamlit run app.py
 """
 
 import os
@@ -26,11 +23,11 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 
-from features import generate_colour_change_map, FEATURE_NAMES
-from predict import load_bundle, predict
-from dataset import build_or_load_dataset, image_path_for, sample_library
-from config import ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, SELL_WINDOWS, STAGE_NAMES
-from safety import esc, image_too_large
+from features import generate_colour_change_map, FEATURE_NAMES  # noqa: E402
+from predict import load_bundle, predict  # noqa: E402
+from dataset import build_or_load_dataset, image_path_for, sample_library  # noqa: E402
+from config import ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, SELL_WINDOWS, STAGE_NAMES  # noqa: E402
+from safety import esc, image_too_large  # noqa: E402
 
 # =============================================================================
 # STREAMLIT PAGE CONFIGURATION
@@ -100,9 +97,9 @@ def image_to_base64(img_bgr: np.ndarray) -> str:
 
 
 # =============================================================================
-# CLEAN FOOD-TECH SAAS DESIGN SYSTEM (CSS)
+# Page CSS (unchanged styling)
 # =============================================================================
-def apply_saas_styling():
+def apply_styling():
     st.html("""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
@@ -806,7 +803,7 @@ def render_about_section():
 # FOOTER COMPONENT
 # =============================================================================
 def render_footer():
-    """Renders the clean, minimal SaaS footer."""
+    """Render the page footer."""
     st.html("""
     <div style="margin-top:36px; padding-top:20px; border-top:1px solid #E8EBE4; text-align:center; font-size:12px; color:#4B5563; line-height:1.6;">
         <div style="font-weight:800; color:#1B4332; margin-bottom:4px; font-size:13px;">
@@ -826,7 +823,7 @@ def render_footer():
 # MAIN APPLICATION CONTROLLER
 # =============================================================================
 def main():
-    apply_saas_styling()
+    apply_styling()
 
     # Model Ingestion
     bundle, load_error = load_model()

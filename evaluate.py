@@ -28,7 +28,7 @@ from sklearn.metrics import classification_report, cohen_kappa_score, confusion_
 from sklearn.model_selection import GroupKFold
 
 from config import (
-    EARLY_STAGES, END_OF_LIFE_STAGE, EOL_TOLERANCE_DAYS, GROUP_TEMP_C, JND_DELTA_E, LGBM_RSL_PARAMS,
+    EARLY_STAGES, EOL_TOLERANCE_DAYS, GROUP_TEMP_C, JND_DELTA_E, LGBM_RSL_PARAMS,
     MODEL_PATH, N_FOLDS, REPORTS_DIR, ROBUST_BRIGHTNESS, ROBUST_COLOUR_TEMP, SIM_ARRIVALS_PER_DAY,
     SIM_DAYS, SIM_DEMAND_PER_DAY, SIM_SEEDS, STAGE_NAMES,
 )
