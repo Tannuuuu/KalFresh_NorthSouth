@@ -15,7 +15,7 @@ Premium Food-Tech SaaS Interface:
 import os
 import sys
 import base64
-import html
+import logging
 import cv2
 import numpy as np
 import pandas as pd
@@ -29,7 +29,8 @@ if REPO_DIR not in sys.path:
 from features import generate_colour_change_map, FEATURE_NAMES
 from predict import load_bundle, predict
 from dataset import build_or_load_dataset, image_path_for, sample_library
-from config import SELL_WINDOWS, STAGE_NAMES
+from config import ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, SELL_WINDOWS, STAGE_NAMES
+from safety import esc, image_too_large
 
 # =============================================================================
 # STREAMLIT PAGE CONFIGURATION
@@ -62,11 +63,14 @@ def window_bar_pct(window: str) -> int:
 
 @st.cache_resource
 def load_model():
-    """Load the model bundle once per server process (None if it is missing)."""
+    """Load the model bundle once per server process. Returns (bundle, error message or None)."""
     try:
-        return load_bundle()
+        return load_bundle(), None
     except FileNotFoundError:
-        return None
+        return None, "Model bundle not found. Please verify `models/model_bundle.joblib` exists or run `python train.py`."
+    except RuntimeError:
+        logging.exception("Model bundle failed its integrity check")
+        return None, "The model file failed its integrity check, so it was not loaded."
 
 
 @st.cache_data
@@ -367,15 +371,19 @@ def render_analysis_section(bundle, samples):
 
     if uploaded_file is not None:
         try:
-            # Process uploaded bytes using cv2.imdecode with NumPy directly in memory
-            file_bytes = np.frombuffer(uploaded_file.getvalue(), dtype=np.uint8)
-            decoded_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
-            if decoded_bgr is not None:
-                target_img_bgr = decoded_bgr
+            raw = uploaded_file.getvalue()
+            if image_too_large(raw):
+                st.error(ERR_IMAGE_TOO_LARGE)
             else:
-                st.error("Invalid image file format. Please upload a valid JPG or PNG photograph.")
-        except Exception as e:
-            st.error(f"Error reading uploaded file: {e}")
+                # Decode the uploaded bytes in memory; nothing is written to disk
+                decoded_bgr = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if decoded_bgr is not None:
+                    target_img_bgr = decoded_bgr
+                else:
+                    st.error(ERR_UPLOAD_UNREADABLE)
+        except Exception:
+            logging.exception("Failed to read uploaded file")
+            st.error(ERR_UPLOAD_UNREADABLE)
     elif sample_selected_path is not None:
         target_img_path = sample_selected_path
         target_img_bgr = cv2.imread(target_img_path)
@@ -442,7 +450,7 @@ def render_analysis_section(bundle, samples):
         else f"Estimated days until end of shelf life at {temp_val}°C."
     )
     warnings_html = "".join(
-        f'<div style="font-size:12px; color:#4B5563;">⚠️ {html.escape(w)}</div>' for w in res['warnings']
+        f'<div style="font-size:12px; color:#4B5563;">⚠️ {esc(w)}</div>' for w in res['warnings']
     )
 
     st.html("<div style='height:16px;'></div>")
@@ -512,7 +520,7 @@ def render_analysis_section(bundle, samples):
                     Stage {active_stage} · {stage_name}
                 </div>
                 <div style="font-size:12px; color:#4B5563;">
-                    {days_caption}
+                    {esc(days_caption)}
                 </div>
             </div>
         </div>
@@ -553,7 +561,7 @@ def render_analysis_section(bundle, samples):
         </div>
 
         <div style="background:#FAF9F5; border-left:4px solid #52B788; border-radius:6px; padding:12px 16px; font-size:13px; color:#111827; line-height:1.5;">
-            <b>Storage Directive:</b> {res['recommendation_text']}
+            <b>Storage Directive:</b> {esc(res['recommendation_text'])}
         </div>
     </div>
     """)
@@ -747,7 +755,7 @@ def render_about_section():
             About KalFresh & System Architecture
         </h2>
         <p style="font-size:15px; color:#111827; line-height:1.6; margin-bottom:22px;">
-            KalFresh was built for the <b>IIT Bombay Computer Vision AI Hackathon</b>. It is trained on a public photo dataset of Hass avocados stored at three temperatures.
+            KalFresh was built for the <b>IIT Bombay Computer Vision AI Hackathon</b>. It is trained on a public photo dataset of Hass avocados stored at three temperatures. {IN_MEMORY_NOTE}
         </p>
 
         <h3 style="font-size:18px; font-weight:800; color:#1B4332; margin:22px 0 8px 0;">
@@ -821,9 +829,9 @@ def main():
     apply_saas_styling()
 
     # Model Ingestion
-    bundle = load_model()
+    bundle, load_error = load_model()
     if bundle is None:
-        st.error("Model bundle not found. Please verify `models/model_bundle.joblib` exists or run `python train.py`.")
+        st.error(load_error)
         st.stop()
 
     samples = load_sample_dataset()

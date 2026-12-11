@@ -12,6 +12,7 @@ from the data (see train.py).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -51,11 +52,37 @@ def check_bundle(bundle: dict) -> dict:
     return bundle
 
 
+def bundle_hash_path(path: str) -> str:
+    """models/model_bundle.joblib -> models/model_bundle.sha256"""
+    return os.path.splitext(path)[0] + ".sha256"
+
+
+def file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_bundle_file(path: str) -> None:
+    """Raise RuntimeError unless the file's SHA-256 matches the stored hash next to it."""
+    hash_file = bundle_hash_path(path)
+    if not os.path.exists(hash_file):
+        raise RuntimeError(f"No SHA-256 file for the model bundle ({hash_file}); refusing to load it.")
+    with open(hash_file, encoding="utf-8") as f:
+        expected = f.read().split()[0].lower()
+    if file_sha256(path) != expected:
+        raise RuntimeError("Model bundle SHA-256 does not match models/model_bundle.sha256; refusing to load it.")
+
+
 def load_bundle(path: str = MODEL_PATH) -> dict:
-    """Load the model bundle once per process (cached by path)."""
+    """Load the local model bundle once per process (cached by path), after checking its SHA-256.
+    Bundles are only ever loaded from this repository's models/ folder, never from an upload or URL."""
     if path not in _BUNDLE_CACHE:
         if not os.path.exists(path):
             raise FileNotFoundError(f"Trained model not found at {path}. Run `python train.py` first.")
+        verify_bundle_file(path)
         _BUNDLE_CACHE[path] = check_bundle(joblib.load(path))
     return _BUNDLE_CACHE[path]
 

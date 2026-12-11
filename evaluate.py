@@ -21,7 +21,6 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
-import joblib
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMRegressor
@@ -36,7 +35,7 @@ from config import (
 from dataset import build_or_load_dataset, get_train_test_split, image_path_for, labelled, load_feature_refs
 from features import FEATURE_NAMES
 from ordinal import fit_grouped_early_stopping
-from predict import predict, shelf_life_at_temp
+from predict import load_bundle, predict, shelf_life_at_temp
 from train import fit_q10, train_bundle
 
 
@@ -49,7 +48,7 @@ def evaluate_system() -> dict:
     """Print raw-model metrics on the held-out split."""
     if not os.path.exists(MODEL_PATH):
         raise FileNotFoundError(f"Model bundle not found at {MODEL_PATH}. Run `python train.py` first.")
-    bundle = joblib.load(MODEL_PATH)
+    bundle = load_bundle(MODEL_PATH)
     test_df = heldout()
     X = test_df[FEATURE_NAMES]
     y = test_df['Ripening Index Classification'].to_numpy()
@@ -132,7 +131,7 @@ def summarise(per_image: pd.DataFrame) -> dict:
 
 def evaluate_raw(bundle: dict = None, rows: pd.DataFrame = None) -> dict:
     """Stage accuracy of the stage model on cached features (default: held-out), without predict()."""
-    bundle = bundle or joblib.load(MODEL_PATH)
+    bundle = bundle or load_bundle(MODEL_PATH)
     test_df = heldout() if rows is None else rows
     pred = bundle['stage_model'].predict(test_df[FEATURE_NAMES])
     y = test_df['Ripening Index Classification'].to_numpy()
@@ -473,7 +472,7 @@ def main() -> dict:
     df = build_or_load_dataset()
     data = labelled(df)
     refs = load_feature_refs()
-    bundle = joblib.load(MODEL_PATH)
+    bundle = load_bundle(MODEL_PATH)
     _, test_df = get_train_test_split(df)
     test_df = labelled(test_df)
 
