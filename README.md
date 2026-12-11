@@ -14,7 +14,7 @@ It was built for the IIT Bombay Computer Vision AI Hackathon. It is a decision a
 - It does not measure firmness, dry matter, internal defects or anything inside the fruit. It only sees the skin colour and texture in the photo.
 - It does not use any sensor input other than the temperature you enter.
 - It does not return a certainty score.
-- It was trained on Hass avocados photographed on a plain background at 10, 20 and about 23 °C. Other varieties, other fruit, busy backgrounds or other lighting may give wrong answers. Photos that look unlike the training photos are refused (see *Input checks*).
+- It was trained on Hass avocados photographed on a plain background at 10, 20 and about 23 °C. Other varieties, other fruit, busy backgrounds or other lighting may give wrong answers. Photos that look unlike the training photos are answered from skin colour only, and cut or very pale fruit is refused (see *Input checks*).
 - Below 10 °C or above 40 °C the result carries a short warning.
 
 ## Dataset
@@ -95,7 +95,9 @@ No other temperature warnings are shown.
 ### Input checks
 
 - No fruit found → `{"error": "Fruit not found in image"}`.
-- More than 5 of the 38 features outside the 0.5–99.5 percentile range of the training photos → `{"error": "This image is unlike the training photos (lighting, background or framing). No forecast given."}`. This refuses 53 of the 2,654 labelled held-out dataset photos. It also refuses three of the five photos in `give_as_inputs_to_test/` (avo_1, avo_4, avo_5).
+- **Unusual photos.** If more than 5 of the 38 features fall outside the 0.5–99.5 percentile range of the training photos (sharp close-ups, strong highlights, other backgrounds), the forecast comes from a second model trained on the 21 colour features only, and the result sets `"colour_only": true`. On the 2,654 labelled held-out photos this colour-only model gets 63.9 % of stages exact and 98.4 % within one stage; it answers 51 of them through `predict()`, 74.5 % exact. All five photos in `give_as_inputs_to_test/` now get a forecast.
+- **Cut or very pale fruit.** An unusual photo where more than 10 % of the fruit pixels are pale and yellow like avocado flesh (L* > 65, b* > 30) → `{"error": "Please upload a photo of a whole, uncut avocado. This photo shows pale, flesh-coloured areas that KalFresh cannot read reliably."}`. The model reads skin, and was never shown cut fruit; very pale skin and cut flesh cannot be told apart by colour. 2 of the 2,654 held-out photos are refused this way.
+- **Not like an avocado.** If the colour features are also far outside the training range (more than 5 of 21 beyond half the range again on either side) → `{"error": "This image is unlike the training photos (lighting, background or framing). No forecast given."}`. A red or blue object is refused this way.
 - The app's sample photos are held-out photos the model classifies correctly, picked by `scripts/build_sample_library.py` (rerun it after retraining). They demonstrate the app; accuracy figures are in the results above.
 - In the app, uploads over 10 MB or 25 megapixels are refused. Uploaded images are analysed in memory and not saved.
 - The model file is checked against `models/model_bundle.sha256` before loading. If the hash does not match, the model is not loaded.
@@ -223,6 +225,7 @@ Real output of the first command:
   "days_gained": 5.4,
   "recommendation_text": "Moving the fruit from 23.0 °C to the recommended 10.0 °C is estimated to add 5.4 days of shelf life.",
   "warnings": [],
+  "colour_only": false,
   "features": {
     "lightness_L": 41.303,
     "red_green_a": -8.084,

@@ -21,7 +21,7 @@ import joblib
 import pandas as pd
 
 from config import (
-    CHILLING_WARNING_C, DEFAULT_TEMPERATURE_C, EARLY_WARNING_DAYS, ERR_NO_FRUIT, ERR_OOD, ERR_TEMP_RANGE,
+    CHILLING_WARNING_C, COLOUR_FEATURES, COLOUR_RANGE_MARGIN, ERR_PALE, FLESH_MAX_FRAC, DEFAULT_TEMPERATURE_C, EARLY_WARNING_DAYS, ERR_NO_FRUIT, ERR_OOD, ERR_TEMP_RANGE,
     GROUP_TEMP_C, HEAT_WARNING_C, MODEL_PATH, OOD_MAX_FEATURES_OUT, RECOMMEND_ALREADY_COLD, RECOMMEND_MOVE,
     RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, T_REF_C, TEMP_MAX_C, TEMP_MIN_C,
     WARN_CHILL, WARN_HEAT,
@@ -49,6 +49,8 @@ def check_bundle(bundle: dict) -> dict:
         raise ValueError(
             "Model bundle feature names do not match features.FEATURE_NAMES; retrain with `python train.py`."
         )
+    if list(bundle.get("colour_feature_names", [])) != list(COLOUR_FEATURES):
+        raise ValueError("Model bundle has no colour-only model matching config.COLOUR_FEATURES; retrain.")
     return bundle
 
 
@@ -123,6 +125,11 @@ def temperature_warnings(temp_c: float) -> list:
     return warnings
 
 
+def widen_ranges(ranges: dict, margin: float) -> dict:
+    """Extend each (low, high) by `margin` times its width on both sides."""
+    return {f: (lo - margin * (hi - lo), hi + margin * (hi - lo)) for f, (lo, hi) in ranges.items()}
+
+
 def count_out_of_range(features: dict, ranges: dict) -> int:
     """Number of features outside the training percentile range."""
     return sum(not (lo <= features[f] <= hi) for f, (lo, hi) in ranges.items())
@@ -140,12 +147,24 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
     if not extracted["ok"]:
         return {"error": ERR_NO_FRUIT}
     feats = extracted["features"]
-    if count_out_of_range(feats, bundle["feature_ranges"]) > OOD_MAX_FEATURES_OUT:
-        return {"error": ERR_OOD}
+    ranges = bundle["feature_ranges"]
+    colour_only = count_out_of_range(feats, ranges) > OOD_MAX_FEATURES_OUT
+    if colour_only:
+        # Unusual photo: pale flesh-like areas are refused; otherwise use the colour-only model
+        # when the colour features are within the (widened) training range.
+        if extracted["flesh_share"] > FLESH_MAX_FRAC:
+            return {"error": ERR_PALE}
+        names = bundle["colour_feature_names"]
+        colour_ranges = widen_ranges({f: ranges[f] for f in names}, COLOUR_RANGE_MARGIN)
+        if count_out_of_range({f: feats[f] for f in names}, colour_ranges) > OOD_MAX_FEATURES_OUT:
+            return {"error": ERR_OOD}
+        stage_model, rsl_model = bundle["colour_stage_model"], bundle["colour_rsl_ref_reg"]
+    else:
+        names, stage_model, rsl_model = FEATURE_NAMES, bundle["stage_model"], bundle["rsl_ref_reg"]
 
-    feat_df = pd.DataFrame([feats])[FEATURE_NAMES]
-    stage = int(bundle["stage_model"].predict(feat_df)[0])
-    pred_ref = float(bundle["rsl_ref_reg"].predict(feat_df)[0])
+    feat_df = pd.DataFrame([feats])[list(names)]
+    stage = int(stage_model.predict(feat_df)[0])
+    pred_ref = float(rsl_model.predict(feat_df)[0])
     q10, t_ref = bundle["q10"], bundle["t_ref_c"]
 
     # Round once for output; days gained is the difference of the shown numbers.
@@ -175,6 +194,7 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
         "days_gained": gain,
         "recommendation_text": rec_text,
         "warnings": temperature_warnings(temperature_c) + list(extracted["warnings"]),
+        "colour_only": colour_only,
         "features": {out: round(float(feats[src]), 3) for out, src in OUTPUT_FEATURES.items()},
     }
 

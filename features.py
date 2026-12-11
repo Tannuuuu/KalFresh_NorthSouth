@@ -22,7 +22,7 @@ from skimage.feature import graycomatrix, graycoprops
 
 from config import (
     BG_MIN_FRAC, BG_MIN_V, COLOUR_MAP_ALPHA, CROP_PAD_FRAC, DARK_A_MIN, DARK_EXR_MIN,
-    DARK_L_MAX, ERODE_KSIZE, GLCM_LEVELS, IMAGE_SIZE, MASK_MAX_FRAC, MASK_MIN_FRAC,
+    DARK_L_MAX, FLESH_B_MIN, FLESH_L_MIN, ERODE_KSIZE, GLCM_LEVELS, IMAGE_SIZE, MASK_MAX_FRAC, MASK_MIN_FRAC,
     SEG_BLUR_KSIZE, SEG_BRIGHT_BG, SEG_CORNER_PX, SEG_MIN_CONTOUR_FRAC, SEG_MORPH_KSIZE,
     SEGMENT_LONG_SIDE,
 )
@@ -268,20 +268,29 @@ def compute_features(img: np.ndarray, mask: np.ndarray, ref_lab) -> dict:
     return {k: feats[k] for k in FEATURE_NAMES}
 
 
+def flesh_share(img: np.ndarray, mask: np.ndarray) -> float:
+    """Share of fruit pixels that are pale and yellow like avocado flesh (L* > FLESH_L_MIN, b* > FLESH_B_MIN)."""
+    lab = to_lab(img)[mask > 0]
+    if not len(lab):
+        return 0.0
+    return float(np.mean((lab[:, 0] > FLESH_L_MIN) & (lab[:, 2] > FLESH_B_MIN)))
+
+
 def extract_features(img_or_path, refs: dict, normalise: bool = True) -> dict:
     """
     Returns {"ok", "features" (dict in FEATURE_NAMES order, or None), "warnings",
-    "mask_fraction"}. ok is False when the fruit is not found in the image.
+    "mask_fraction", "flesh_share"}. ok is False when the fruit is not found in the image.
     """
     img, mask, ok, warnings = prepare_and_normalise(img_or_path, refs, normalise)
     frac = float(np.mean(mask > 0))
     if not ok:
-        return {"ok": False, "features": None, "warnings": [], "mask_fraction": frac}
+        return {"ok": False, "features": None, "warnings": [], "mask_fraction": frac, "flesh_share": 0.0}
     return {
         "ok": True,
         "features": compute_features(img, mask, refs["ref_lab"]),
         "warnings": warnings,
         "mask_fraction": frac,
+        "flesh_share": flesh_share(img, mask),
     }
 
 

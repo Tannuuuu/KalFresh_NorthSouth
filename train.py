@@ -24,7 +24,7 @@ import pandas as pd
 from lightgbm import LGBMRegressor
 
 from config import (
-    GROUP_TEMP_C, LGBM_RSL_PARAMS, LGBM_STAGE_PARAMS, MODEL_PATH, OOD_PCT_HIGH, OOD_PCT_LOW,
+    COLOUR_FEATURES, GROUP_TEMP_C, LGBM_RSL_PARAMS, LGBM_STAGE_PARAMS, MODEL_PATH, OOD_PCT_HIGH, OOD_PCT_LOW,
     Q10_SENSITIVITY_AMBIENT_C, REPORTS_DIR, T_REF_C,
 )
 from dataset import build_or_load_dataset, censored_counts, get_train_test_split, labelled, load_feature_refs
@@ -63,6 +63,10 @@ def train_bundle(train_df: pd.DataFrame, feature_refs: dict, q10: float) -> dict
         X, train_df['Ripening Index Classification'].to_numpy(), groups)
     rsl_ref = rsl_at_reference(train_df['RSL'], train_df['storage_temp'], q10)
     rsl_ref_reg = fit_grouped_early_stopping(LGBMRegressor, LGBM_RSL_PARAMS, X, rsl_ref, groups)
+    Xc = train_df[list(COLOUR_FEATURES)]
+    colour_stage_model = OrdinalStageClassifier(LGBM_STAGE_PARAMS).fit(
+        Xc, train_df['Ripening Index Classification'].to_numpy(), groups)
+    colour_rsl_ref_reg = fit_grouped_early_stopping(LGBMRegressor, LGBM_RSL_PARAMS, Xc, rsl_ref, groups)
     ranges = {f: (float(np.percentile(X[f], OOD_PCT_LOW)), float(np.percentile(X[f], OOD_PCT_HIGH)))
               for f in FEATURE_NAMES}
     return {
@@ -73,6 +77,9 @@ def train_bundle(train_df: pd.DataFrame, feature_refs: dict, q10: float) -> dict
         'q10': float(q10),
         't_ref_c': T_REF_C,
         'feature_ranges': ranges,
+        'colour_stage_model': colour_stage_model,
+        'colour_rsl_ref_reg': colour_rsl_ref_reg,
+        'colour_feature_names': list(COLOUR_FEATURES),
         'versions': {p: version(p) for p in PACKAGES},
         'trained_at': datetime.now(timezone.utc).isoformat(timespec="seconds"),
         'git_commit': _git_commit(),

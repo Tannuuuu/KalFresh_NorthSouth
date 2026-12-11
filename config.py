@@ -53,6 +53,23 @@ OOD_PCT_LOW = 0.5
 OOD_PCT_HIGH = 99.5
 OOD_MAX_FEATURES_OUT = 5
 
+# Unusual photos (more than OOD_MAX_FEATURES_OUT features out of range) fall back to a model on
+# colour features only, which are less affected by sharpness, highlights and shadows.
+COLOUR_FEATURES = (
+    "mean_r", "mean_g", "mean_b", "norm_r", "norm_g", "norm_b", "exg", "exr", "ndci", "rg_ratio",
+    "h_mean", "s_mean", "l_mean", "a_mean", "b_mean", "chroma", "delta_e", "browning_ratio",
+    "color_decay_index", "dark_skin_pct", "p90_a",
+)
+# The colour-only model accepts colours up to this fraction of the training range beyond each end
+# (e.g. a fruit greener or darker than any training fruit). Tree models treat values past the end
+# like the end value, and skin colour changes one way with ripening.
+COLOUR_RANGE_MARGIN = 0.5
+# Pale flesh-coloured pixels (CIELAB). An unusual photo with more than FLESH_MAX_FRAC of them is
+# not forecast: cut fruit and very pale skin cannot be told apart from colour.
+FLESH_L_MIN = 65.0
+FLESH_B_MIN = 30.0
+FLESH_MAX_FRAC = 0.10
+
 # Colour perception
 JND_DELTA_E = 2.3
 
@@ -104,6 +121,9 @@ Q10_SENSITIVITY_AMBIENT_C = [21.0, 22.0, 23.0, 24.0, 25.0]
 # Messages returned by predict() (shown verbatim in the app and CLI)
 ERR_NO_FRUIT = "Fruit not found in image"
 ERR_TEMP_RANGE = "Temperature must be between 0 and 50 °C."
+ERR_PALE = ("Please upload a photo of a whole, uncut avocado. This photo shows pale, "
+            "flesh-coloured areas that KalFresh cannot read reliably.")
+COLOUR_ONLY_NOTE = "Estimated from skin colour only, as this photo differs from the training photos."
 ERR_OOD = "This image is unlike the training photos (lighting, background or framing). No forecast given."
 WARN_HEAT = "Above 40 °C: risk of heat damage. Move to cool storage."
 WARN_CHILL = "Below 10 °C: risk of chilling injury."

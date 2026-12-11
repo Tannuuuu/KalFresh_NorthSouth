@@ -26,7 +26,7 @@ if REPO_DIR not in sys.path:
 from features import generate_colour_change_map, FEATURE_NAMES  # noqa: E402
 from predict import load_bundle, predict  # noqa: E402
 from dataset import build_or_load_dataset, image_path_for, sample_library  # noqa: E402
-from config import ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, SELL_WINDOWS, STAGE_NAMES  # noqa: E402
+from config import COLOUR_ONLY_NOTE, ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, SELL_WINDOWS, STAGE_NAMES  # noqa: E402
 from safety import esc, image_too_large  # noqa: E402
 
 # =============================================================================
@@ -446,6 +446,9 @@ def render_analysis_section(bundle, samples):
         res['early_warning_text'] if res['early_warning']
         else f"Estimated days until end of shelf life at {temp_val}°C."
     )
+    colour_note_html = (
+        f'<div style="font-size:12px; color:#4B5563;">{esc(COLOUR_ONLY_NOTE)}</div>' if res.get('colour_only') else ""
+    )
     warnings_html = "".join(
         f'<div style="font-size:12px; color:#4B5563;">⚠️ {esc(w)}</div>' for w in res['warnings']
     )
@@ -477,6 +480,7 @@ def render_analysis_section(bundle, samples):
                 <div style="font-size:13px; color:#4B5563;">
                     Storage temperature: {temp_val}°C{label_text}
                 </div>
+                {colour_note_html}
             </div>
         </div>
 
