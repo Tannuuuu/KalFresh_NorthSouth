@@ -57,14 +57,18 @@ def test_early_warning_helper():
     assert early_warning(2, 2.04)[1] == "Looks unripe, but forecast to reach end of shelf life within 2.0 days."
 
 
-def test_sell_window_boundaries():
+def test_sell_window_per_stage():
     from predict import get_fefo_action, sell_window
 
-    cases = {7.01: "Long", 7.0: "Medium", 3.0: "Medium", 2.99: "Short", 1.0: "Short", 0.99: "Expired", 0.0: "Expired"}
-    for days, window in cases.items():
-        assert sell_window(days)["window"] == window, days
-    assert sell_window(0.0)["action"] == "Remove from sale"
-    assert get_fefo_action(5.0) == sell_window(5.0)
+    cases = {1: "Firm", 2: "Softening", 3: "Ripe", 4: "Fully Ripe", 5: "Overripe"}
+    for stage, window in cases.items():
+        assert sell_window(stage)["window"] == window, stage
+    assert sell_window(4)["action"] == "Sell today or use in prepared food"
+    assert sell_window(5)["action"] == "Remove from sale"
+    for bad in (0, 6):
+        with pytest.raises(ValueError):
+            sell_window(bad)
+    assert get_fefo_action(3) == sell_window(3)
 
 
 @pytest.mark.dataset
@@ -73,7 +77,7 @@ def test_output_has_stage_and_window(result):
     from config import STAGE_NAMES
 
     assert result["ripening_stage_name"] == STAGE_NAMES[result["ripening_stage"]]
-    assert result["sell_window"] in {"Long", "Medium", "Short", "Expired"}
+    assert result["sell_window"] in {"Firm", "Softening", "Ripe", "Fully Ripe", "Overripe"}
     assert isinstance(result["action"], str)
     for gone in ("quality_grade", "quality_tier_code", "quality_summary", "market_value_tier"):
         assert gone not in result

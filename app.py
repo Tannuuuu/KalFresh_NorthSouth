@@ -53,7 +53,7 @@ STAGE_BADGE_STYLE = {
 
 
 def window_bar_pct(window: str) -> int:
-    """Bar fill for a sell-by window: longest window full, expired empty."""
+    """Bar fill for a sell-by window: Firm full, Overripe empty."""
     names = [w["window"] for w in SELL_WINDOWS]
     return int(round(100 * (len(names) - 1 - names.index(window)) / (len(names) - 1)))
 
@@ -622,7 +622,7 @@ def render_analysis_section(bundle, samples):
         st.dataframe(bio_df, hide_index=True, use_container_width=True)
 
     with sub_t3:
-        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Sell-by window from the predicted days left (FEFO: first expired, first out).</p>")
+        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Sell-by window from the predicted ripening stage: one window and one action per stage.</p>")
         st.html(f"""
         <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:14px; padding:20px 24px; box-shadow:0 2px 10px rgba(0,0,0,0.02);">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
@@ -661,7 +661,7 @@ def render_home_section():
             Know Your Fruit.<br/>Reduce Food Waste.
         </h1>
         <p style="font-size:16px; line-height:1.6; color:#111827; max-width:760px; margin-bottom:24px;">
-            KalFresh estimates a Hass avocado's ripening stage from one photo, forecasts the days left until the end of its shelf life at your storage temperature, and turns that into a sell-by window and action.
+            KalFresh estimates a Hass avocado's ripening stage from one photo, forecasts the days left until the end of its shelf life at your storage temperature, and gives a sell-by window and action for its stage.
         </p>
 
         <!-- Metric Pillar Cards -->
@@ -713,7 +713,7 @@ def render_home_section():
             <div style="font-size:20px; margin-bottom:8px;">📦</div>
             <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">Sell-by Windows</div>
             <p style="font-size:14px; color:#111827; line-height:1.6; margin:0;">
-                KalFresh maps the days left to a sell-by window (Long, Medium, Short, Expired) with one action each, so the fruit closest to the end of its shelf life is sold first (First-Expired, First-Out).
+                KalFresh gives each ripening stage its own sell-by window (Firm, Softening, Ripe, Fully Ripe, Overripe) with one action each. Days left is shown alongside, so the fruit closest to the end of its shelf life can be sold first (First-Expired, First-Out).
             </p>
         </div>
     </div>
