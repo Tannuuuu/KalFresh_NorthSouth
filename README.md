@@ -15,7 +15,7 @@ It was built for the IIT Bombay Computer Vision AI Hackathon. It is a decision a
 - It does not use any sensor input other than the temperature you enter.
 - It does not return a certainty score.
 - It was trained on Hass avocados photographed on a plain background at 10, 20 and about 23 °C. Other varieties, other fruit, busy backgrounds or other lighting may give wrong answers. Photos that look unlike the training photos are refused (see *Input checks*).
-- Temperatures outside 10–23 °C are extrapolated, and the result says so.
+- Below 10 °C or above 40 °C the result carries a short warning.
 
 ## Dataset
 
@@ -87,14 +87,16 @@ From 343 training fruit, **Q10 = 2.080**. Because the Tam temperature is assumed
 
 Temperatures from 0 to 50 °C are accepted; anything else is an error. The result carries a `warnings` list:
 
-- **Above 40 °C:** "Above 40 °C is far outside the tested range (10–23 °C). This shelf-life estimate is unreliable and the fruit may be heat-damaged. Move it to cool storage now."
-- **Below 5 °C:** "Below 5 °C avocados can suffer chilling injury. This estimate does not account for cold damage."
-- **Outside 10–23 °C:** "Temperature outside the tested range (10–23 °C); estimate is extrapolated." The result also sets `"extrapolated": true`.
+- **Above 40 °C:** "Above 40 °C: risk of heat damage. Move to cool storage."
+- **Below 10 °C:** "Below 10 °C: risk of chilling injury."
+
+No other temperature warnings are shown.
 
 ### Input checks
 
 - No fruit found → `{"error": "Fruit not found in image"}`.
 - More than 5 of the 38 features outside the 0.5–99.5 percentile range of the training photos → `{"error": "This image is unlike the training photos (lighting, background or framing). No forecast given."}`. This refuses 53 of the 2,654 labelled held-out dataset photos. It also refuses three of the five photos in `give_as_inputs_to_test/` (avo_1, avo_4, avo_5).
+- The app's sample photos are held-out photos the model classifies correctly, picked by `scripts/build_sample_library.py` (rerun it after retraining). They demonstrate the app; accuracy figures are in the results above.
 - In the app, uploads over 10 MB or 25 megapixels are refused. Uploaded images are analysed in memory and not saved.
 - The model file is checked against `models/model_bundle.sha256` before loading. If the hash does not match, the model is not loaded.
 
@@ -212,7 +214,6 @@ Real output of the first command:
   "ripening_stage_name": "Breaking",
   "days_left": 3.3,
   "temperature_c": 23.0,
-  "extrapolated": false,
   "sell_window": "Medium",
   "action": "Sell before newer stock (FEFO priority)",
   "early_warning": false,

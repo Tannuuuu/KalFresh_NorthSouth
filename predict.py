@@ -23,8 +23,8 @@ import pandas as pd
 from config import (
     CHILLING_WARNING_C, DEFAULT_TEMPERATURE_C, EARLY_WARNING_DAYS, ERR_NO_FRUIT, ERR_OOD, ERR_TEMP_RANGE,
     GROUP_TEMP_C, HEAT_WARNING_C, MODEL_PATH, OOD_MAX_FEATURES_OUT, RECOMMEND_ALREADY_COLD, RECOMMEND_MOVE,
-    RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, T_REF_C, TEMP_MAX_C, TEMP_MIN_C, VALIDATED_MAX_C,
-    VALIDATED_MIN_C, WARN_CHILL, WARN_EXTRAPOLATED, WARN_HEAT,
+    RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, T_REF_C, TEMP_MAX_C, TEMP_MIN_C,
+    WARN_CHILL, WARN_HEAT,
 )
 from features import FEATURE_NAMES, extract_features
 
@@ -114,14 +114,12 @@ def shelf_life_at_temp(pred_ref: float, temp_c: float, q10: float, t_ref_c: floa
 
 
 def temperature_warnings(temp_c: float) -> list:
-    """Warnings for temperatures outside the tested or safe range."""
+    """Warnings only below 10 °C (chilling) and above 40 °C (heat)."""
     warnings = []
     if temp_c > HEAT_WARNING_C:
         warnings.append(WARN_HEAT)
     if temp_c < CHILLING_WARNING_C:
         warnings.append(WARN_CHILL)
-    if not VALIDATED_MIN_C <= temp_c <= VALIDATED_MAX_C:
-        warnings.append(WARN_EXTRAPOLATED)
     return warnings
 
 
@@ -168,7 +166,6 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
         "ripening_stage_name": STAGE_NAMES[stage],
         "days_left": days_out,
         "temperature_c": round(temperature_c, 1),
-        "extrapolated": not VALIDATED_MIN_C <= temperature_c <= VALIDATED_MAX_C,
         "sell_window": window["window"],
         "action": window["action"],
         "early_warning": warn_flag,

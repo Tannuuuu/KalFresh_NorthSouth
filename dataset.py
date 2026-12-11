@@ -250,14 +250,20 @@ if __name__ == "__main__":
 
 
 def sample_library(df: pd.DataFrame, per_stage: int = None) -> pd.DataFrame:
-    """`per_stage` photos per ripening stage from held-out (test) fruit, chosen reproducibly."""
-    from config import SAMPLES_PER_STAGE
+    """Demo photos: `per_stage` held-out (test) photos per stage that the model classifies correctly.
+
+    The list is written by scripts/build_sample_library.py and read from SAMPLE_LIBRARY_PATH.
+    """
+    from config import SAMPLE_LIBRARY_PATH, SAMPLES_PER_STAGE
 
     per_stage = per_stage or SAMPLES_PER_STAGE
+    names = pd.read_csv(SAMPLE_LIBRARY_PATH)["File Name"]
+    lib = df[df["File Name"].isin(set(names))]
+    return (lib.sort_values(["Ripening Index Classification", "File Name"])
+               .groupby("Ripening Index Classification").head(per_stage).reset_index(drop=True))
+
+
+def candidate_samples(df: pd.DataFrame) -> pd.DataFrame:
+    """Held-out photos in a reproducible random order, for building the sample library."""
     _, test_df = get_train_test_split(df)
-    test_df = test_df.sort_values('File Name')
-    picks = [
-        g.sample(n=min(per_stage, len(g)), random_state=RANDOM_SEED)
-        for _, g in test_df.groupby('Ripening Index Classification')
-    ]
-    return pd.concat(picks).reset_index(drop=True)
+    return test_df.sort_values("File Name").sample(frac=1, random_state=RANDOM_SEED)
