@@ -1,0 +1,86 @@
+## Phase 1 grep checks (empty = pass)
+grep: confidence|stage_conf|conf_val|predict_proba
+grep: humid|% RH|_rh
+grep: enzymatic|pectin|turgor|cellular|multi-spectral|spectral|USDA|internal softening
+README.md:14:> An intelligent, biophysically-grounded computer vision platform that detects invisible cellular degradation in fresh produce, forecasts remaining shelf life conditioned on real-world storage microclimates, and triggers automated First-Expired, First-Out (FEFO) retail inventory directives to cut supply-chain shrink by **34.4%**.
+README.md:45:Produce breaks down from the inside out. Pectolytic enzyme activity (polygalacturonase, pectin methylesterase) breaks down middle lamella cell walls, internal moisture migrates, and chlorophyll pigment converts into pheophytin **days before visible mold, slime, or necrotic browning appears on the exocarp**. By the time a human inspector detects rot, the produce is already unsellable and must be landfilled.
+README.md:65:3. **Internal Degradation Index ($0\text{--}100\%$):** Pre-visual cellular senescence percentage.
+README.md:78:- **$L^*$ (Lightness):** Monotonically decreases as exocarp gloss fades and internal turgor pressure drops ($120.9$ in Stage 1 $\rightarrow$ $76.6$ in Stage 5).
+README.md:80:- **$\Delta E$ Perceptual Color Drift:** Euclidean spectral distance quantifying total divergence from fresh exocarp tissue:
+README.md:83:### 2. Spectral Senescence & Chlorophyll Indices
+README.md:88:- **Browning Ratio:** Captures the ratio of enzymatic browning pigments to active chlorophyll:
+README.md:126:             │   Spectral Indices, Spatial Necrosis Fractions  │
+README.md:189:| **Spectral Senescence** | `exg` | $(2G - R - B) / (R + G + B)$ | Excess Green Index (outer chlorophyll density) |
+README.md:200:| | `laplacian_var` | $\text{Var}(\nabla^2 I)$ | Exocarp micro-roughness and wrinkling from turgor loss |
+README.md:216:Quantifies the percentage of cellular lifespan consumed:
+README.md:247:| **Internal Degradation Index MAE** | **8.52%** | Strong cellular breakdown correlation ($R^2 = 0.8739$) |
+grep: grade|market_value|tier_code|discount
+## pytest -q
+............                                                             [100%]
+12 passed in 8.19s
+## python evaluate.py
+========================================================================
+ PRE-VISUAL FOOD WASTE MITIGATION: SYSTEM EVALUATION REPORT
+========================================================================
+Loading cached dataset from D:\KalFresh_NorthSouth\data\avocado_features.parquet...
+Loaded 13604 records with 38 CV features.
+Sample-stratified Split: 10870 train images (328 fruits) | 2734 test images (82 fruits)
+
+--- 1. RIPENING / DEGRADATION STAGE CLASSIFICATION ---
+  Exact Accuracy:             67.70%
+  Within ±1 Stage Tolerance:  97.29%
+  Macro F1 Score:             0.6713
+
+Detailed Per-Class Performance:
+               precision    recall  f1-score   support
+
+  1-Underripe      0.853     0.893     0.872       616
+   2-Breaking      0.631     0.624     0.628       378
+   3-FirmRipe      0.631     0.643     0.637       518
+4-OptimalRipe      0.567     0.578     0.572       630
+   5-Overripe      0.675     0.622     0.647       592
+
+     accuracy                          0.677      2734
+    macro avg      0.671     0.672     0.671      2734
+ weighted avg      0.676     0.677     0.676      2734
+
+Confusion Matrix (Rows: Actual, Cols: Predicted):
+               1-Underripe  2-Breaking  3-FirmRipe  4-OptimalRipe  5-Overripe
+1-Underripe            550          64           2              0           0
+2-Breaking              95         236          44              3           0
+3-FirmRipe               0          68         333             82          35
+4-OptimalRipe            0           3         121            364         142
+5-Overripe               0           3          28            193         368
+
+--- 2. REMAINING SHELF LIFE & QUALITY REGRESSION ---
+  Base RSL MAE (Image Only):  2.46 days (R² = 0.7094, RMSE = 3.33d)
+  Temp-Conditioned RSL MAE:   1.67 days (R² = 0.8668)
+  Quality Score MAE:          8.52% (R² = 0.8739)
+  Degradation Index MAE:      8.52% (R² = 0.8739)
+
+--- 3. PRE-VISUAL EARLY DETECTION ACCURACY (STAGES 1 & 2) ---
+  (Produce appearing visually fresh & green to casual human inspection)
+  Pre-Visual Stage Accuracy:  79.07% (Within ±1: 99.50%)
+  Pre-Visual RSL MAE:         3.52 days
+  Average Advance Notice:     12.5 days before visual spoilage occurs
+
+--- 4. SUPPLY CHAIN SIMULATION: STATIC FIFO VS DYNAMIC FEFO ---
+  Test Lot Size:              2734 produce observations
+  Traditional FIFO Waste:     21.7% unmitigated shrink
+  Dynamic FEFO Waste:         14.2% residual shrink
+  Food Waste Mitigated:       34.4% REDUCTION IN FOOD WASTE
+========================================================================
+Loading cached dataset from D:\KalFresh_NorthSouth\data\avocado_features.parquet...
+Loaded 13604 records with 38 CV features.
+Sample-stratified Split: 10870 train images (328 fruits) | 2734 test images (82 fruits)
+Loading cached dataset from D:\KalFresh_NorthSouth\data\avocado_features.parquet...
+Loaded 13604 records with 38 CV features.
+Sample-stratified Split: 10870 train images (328 fruits) | 2734 test images (82 fruits)
+
+--- PIPELINE (predict()) VS RAW MODEL, HELD-OUT SPLIT ---
+  Images:                     2734
+  Raw model stage accuracy:   67.70%
+  predict() stage accuracy:   67.70%
+  predict() stage MAE:        0.351
+  predict() days-left MAE:    1.63 days
+## Manual app check: sample + upload (give_as_inputs_to_test/avo_1.png) rendered in Chrome, no errors

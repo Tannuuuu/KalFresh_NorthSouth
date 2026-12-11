@@ -1,22 +1,18 @@
 """
-KalFresh - AI-Powered Produce Freshness & Shelf-Life Prediction Dashboard
-Predicting the Unseen: Pre-Visual Food Waste Mitigation
-IIT Bombay Computer Vision AI Hackathon
+app.py - Streamlit app for KalFresh.
 
-Premium Food-Tech SaaS Interface:
-- Pure st.html rendering for custom cards: 100% immune to markdown code-block leaks
-- Color Palette: Warm off-white (#FAF9F5), Forest green (#1B4332, #2D6A4F), Soft sage (#52B788, #E8F0EA), Crisp black (#111827)
-- Guaranteed 100% black text on all labels, radios, inputs, and widgets (fixes invisible white text issue)
-- Native top tabs for seamless, instant switching: Analyze Freshness, Home & Overview, and About & Architecture
-- Real ML pipeline: Multi-head LightGBM, 37 CV biomarkers, OpenCV degradation heatmap, FEFO routing
-- Fully cross-platform: In-memory cv2.imdecode with NumPy + OS-safe tempfile handling
+Takes an avocado photo (an upload or a held-out dataset sample) and a storage temperature,
+runs predict.predict() on it, and shows the predicted ripeness group, the days left until
+the end of shelf life, the sell-by window and its action, any warnings, the effect of moving
+the fruit to the recommended 10 °C, a colour-change map and a few image features.
+Uploads are decoded in memory and never written to disk.
+Run: streamlit run app.py
 """
 
 import os
 import sys
-import tempfile
 import base64
-import joblib
+import logging
 import cv2
 import numpy as np
 import pandas as pd
@@ -27,8 +23,11 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 
-from features import extract_features, generate_degradation_heatmap, segment_fruit, FEATURE_NAMES
-from predict import predict, STAGE_METADATA
+from features import generate_colour_change_map, FEATURE_NAMES  # noqa: E402
+from predict import load_bundle, predict  # noqa: E402
+from dataset import build_or_load_dataset, image_path_for, sample_library  # noqa: E402
+from config import COLOUR_ONLY_NOTE, ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, GROUP_NAMES, SELL_WINDOWS, STAGE_TO_GROUP  # noqa: E402
+from safety import esc, image_too_large  # noqa: E402
 
 # =============================================================================
 # STREAMLIT PAGE CONFIGURATION
@@ -41,92 +40,51 @@ st.set_page_config(
 )
 
 # =============================================================================
-# COMMERCIAL CALIBRATION & HELPERS
+# HELPERS
 # =============================================================================
-STAGE_RECOMMENDED_FRESHNESS = {
-    1: {"name": "Underripe", "min": 80.0, "max": 100.0, "color": "#1B4332", "badge_bg": "#E8F0EA"},
-    2: {"name": "Breaking / Softening", "min": 50.0, "max": 60.0, "color": "#2D6A4F", "badge_bg": "#E2EFE7"},
-    3: {"name": "Firm-Ripe", "min": 32.0, "max": 50.0, "color": "#D97706", "badge_bg": "#FEF3C7"},
-    4: {"name": "Ready-to-Eat", "min": 15.0, "max": 32.0, "color": "#EA580C", "badge_bg": "#FFEDD5"},
-    5: {"name": "Overripe / Spoilage", "min": 0.0, "max": 15.0, "color": "#DC2626", "badge_bg": "#FEE2E2"},
+# Badge colours per ripeness group (display only).
+GROUP_BADGE_STYLE = {
+    1: {"color": "#1B4332", "badge_bg": "#E8F0EA"},
+    2: {"color": "#D97706", "badge_bg": "#FEF3C7"},
+    3: {"color": "#DC2626", "badge_bg": "#FEE2E2"},
 }
 
 
-def calibrate_freshness(stage: int, raw_score: float) -> float:
-    """Calibrate continuous produce freshness to match commercial stage specifications."""
-    cfg = STAGE_RECOMMENDED_FRESHNESS.get(stage, {"min": 0.0, "max": 100.0})
-    low = cfg["min"]
-    high = cfg["max"]
-    norm = np.clip(raw_score / 100.0, 0.0, 1.0)
-    calibrated = low + norm * (high - low)
-    return round(float(np.clip(calibrated, low, high)), 1)
+def window_bar_pct(window: str) -> int:
+    """Bar fill for a sell-by window: Firm full, Overripe empty."""
+    names = [w["window"] for w in SELL_WINDOWS]
+    return int(round(100 * (len(names) - 1 - names.index(window)) / (len(names) - 1)))
 
 
 @st.cache_resource
 def load_model():
-    """Load the trained 5-head LightGBM model bundle."""
-    model_path = os.path.join(REPO_DIR, "models", "model_bundle.joblib")
-    if not os.path.exists(model_path):
-        model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "model_bundle.joblib")
-    if not os.path.exists(model_path):
-        return None
-    return joblib.load(model_path)
+    """Load the model bundle once per server process. Returns (bundle, error message or None)."""
+    try:
+        return load_bundle(), None
+    except FileNotFoundError:
+        return None, "Model bundle not found. Please verify `models/model_bundle.joblib` exists or run `python train.py`."
+    except RuntimeError:
+        logging.exception("Model bundle failed its integrity check")
+        return None, "The model file failed its integrity check, so it was not loaded."
 
 
 @st.cache_data
 def load_sample_dataset():
-    """Load sample avocado images from dataset or test samples folder."""
-    data_dir = os.path.join(REPO_DIR, "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset")
-    excel_path = os.path.join(REPO_DIR, "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset.xlsx")
-
-    stage_names = {
-        1: "Stage 1 (Underripe)",
-        2: "Stage 2 (Breaking / Softening)",
-        3: "Stage 3 (Firm-Ripe)",
-        4: "Stage 4 (Ready-to-Eat)",
-        5: "Stage 5 (Overripe / Spoilage)"
-    }
-
-    samples = []
-    if os.path.exists(excel_path) and os.path.exists(data_dir):
-        try:
-            df = pd.read_excel(excel_path)
-            for stage in [1, 2, 3, 4, 5]:
-                sub = df[df['Ripening Index Classification'] == stage]
-                for _, row in sub.head(2).iterrows():
-                    img_path = os.path.join(data_dir, f"{row['File Name']}.jpg")
-                    if os.path.exists(img_path):
-                        samples.append({
-                            "label": f"{stage_names[stage]} — {row['File Name']}",
-                            "path": img_path,
-                            "stage": stage,
-                            "file_name": row['File Name']
-                        })
-        except Exception:
-            pass
-
-    # Fallback to test samples directory (committed in git, safe for cloud deployment)
-    if not samples:
-        test_dir = os.path.join(REPO_DIR, "give_as_inputs_to_test")
-        if os.path.exists(test_dir):
-            file_stage_map = {
-                "avo_1.png": (1, "Stage 1 (Underripe) — Hard / Fresh Exocarp"),
-                "avo_2.jpeg": (2, "Stage 2 (Breaking) — Early Pre-Visual Softening"),
-                "avo_3.jpeg": (3, "Stage 3 (Firm-Ripe) — Edible Maturity Transition"),
-                "avo_4.png": (4, "Stage 4 (Ready-to-Eat) — Optimal Peak Quality"),
-                "avo_5.jpg": (5, "Stage 5 (Overripe) — Senescent Breakdown"),
-            }
-            for fname, (stg, lbl) in file_stage_map.items():
-                p = os.path.join(test_dir, fname)
-                if os.path.exists(p):
-                    samples.append({
-                        "label": lbl,
-                        "path": p,
-                        "stage": stg,
-                        "file_name": fname
-                    })
-
-    return samples
+    """Demo photos: two held-out photos per stage that the model classifies correctly."""
+    try:
+        lib = sample_library(build_or_load_dataset())
+    except FileNotFoundError:
+        return []
+    return [
+        {
+            "label": f"{GROUP_NAMES[STAGE_TO_GROUP[int(row['Ripening Index Classification'])]]} — {row['File Name']}",
+            "path": image_path_for(row['File Name']),
+            "stage": int(row['Ripening Index Classification']),
+            "file_name": row['File Name'],
+        }
+        for _, row in lib.iterrows()
+        if os.path.exists(image_path_for(row['File Name']))
+    ]
 
 
 def image_to_base64(img_bgr: np.ndarray) -> str:
@@ -136,9 +94,9 @@ def image_to_base64(img_bgr: np.ndarray) -> str:
 
 
 # =============================================================================
-# CLEAN FOOD-TECH SAAS DESIGN SYSTEM (CSS)
+# Page CSS (unchanged styling)
 # =============================================================================
-def apply_saas_styling():
+def apply_styling():
     st.html("""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
@@ -222,7 +180,7 @@ def apply_saas_styling():
     }
 
     /* --- Top Navigation Tabs Styling --- */
-    .stTabs [data-baseweb="tab-list"] {
+    .stTabs [data-baseweb="tab-list"], [data-testid="stTabs"] [role="tablist"] {
         background-color: #EEF4F0 !important;
         padding: 5px !important;
         border-radius: 12px !important;
@@ -231,7 +189,7 @@ def apply_saas_styling():
         margin-bottom: 22px !important;
     }
 
-    .stTabs [data-baseweb="tab"] {
+    .stTabs [data-baseweb="tab"], [data-testid="stTabs"] [role="tab"] {
         background-color: transparent !important;
         border-radius: 8px !important;
         border: none !important;
@@ -241,17 +199,19 @@ def apply_saas_styling():
 
     .stTabs [data-baseweb="tab"] p,
     .stTabs [data-baseweb="tab"] span,
-    .stTabs [data-baseweb="tab"] div {
+    .stTabs [data-baseweb="tab"] div,
+    [data-testid="stTabs"] [role="tab"] p {
         color: #111827 !important;
         font-weight: 700 !important;
         font-size: 14px !important;
     }
 
-    .stTabs [data-baseweb="tab"]:hover {
+    .stTabs [data-baseweb="tab"]:hover, [data-testid="stTabs"] [role="tab"]:hover {
         background-color: rgba(255, 255, 255, 0.8) !important;
     }
 
     .stTabs [aria-selected="true"] {
+        border-radius: 8px !important;
         background-color: #1B4332 !important;
         box-shadow: 0 2px 8px rgba(27, 67, 50, 0.22) !important;
     }
@@ -260,6 +220,18 @@ def apply_saas_styling():
     .stTabs [aria-selected="true"] span,
     .stTabs [aria-selected="true"] div {
         color: #FFFFFF !important;
+    }
+
+    /* Hide the square underline Streamlit draws under the selected tab */
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"],
+    [data-testid="stTabs"] [data-baseweb="tab-border"],
+    [data-testid="stTabs"] [role="tablist"] > div:not([role="tab"]) {
+        display: none !important;
+    }
+    [data-testid="stTabs"] [role="tab"]:focus,
+    [data-testid="stTabs"] [role="tab"]:focus-visible {
+        outline: none !important;
+        box-shadow: none !important;
     }
 
     /* --- Buttons --- */
@@ -275,6 +247,9 @@ def apply_saas_styling():
         color: #FFFFFF !important;
         border: 1px solid #112B20 !important;
         box-shadow: 0 3px 12px rgba(27, 67, 50, 0.16) !important;
+    }
+    div.stButton > button[kind="primary"] *, div.stButton > button[data-testid="stBaseButton-primary"] * {
+        color: #FFFFFF !important;
     }
     div.stButton > button[kind="primary"]:hover, div.stButton > button[data-testid="baseButton-primary"]:hover {
         background-color: #2D6A4F !important;
@@ -349,7 +324,7 @@ def render_analysis_section(bundle, samples):
             Produce Freshness & Shelf-Life Assessment Studio
         </h2>
         <p style="font-size:14px; color:#4B5563; margin:0;">
-            Upload an avocado photograph or choose from our pre-validated sample library to evaluate ripening stage, quality grade, and storage extension potential.
+            Upload an avocado photograph or choose from our pre-validated sample library to estimate ripeness group, days of shelf life left, and the effect of cooler storage.
         </p>
     </div>
     """)
@@ -391,19 +366,11 @@ def render_analysis_section(bundle, samples):
         st.html("<div style='font-size:14px; font-weight:700; color:#111827; margin-bottom:8px;'>2. Configure Storage Microclimate</div>")
         user_temp = st.number_input(
             "Storage Temperature (°C)",
-            min_value=-5.0,
+            min_value=0.0,
             max_value=50.0,
             value=20.0,
             step=1.0,
             help="Current storage temperature. Ambient room temperature is typically 20°C–25°C; cold storage is nominal 10°C."
-        )
-        user_humidity = st.number_input(
-            "Relative Humidity (% RH)",
-            min_value=10.0,
-            max_value=100.0,
-            value=65.0,
-            step=1.0,
-            help="Recommended commercial post-harvest humidity target is 85% RH to prevent transpirational water loss."
         )
 
         st.html("<div style='height:8px;'></div>")
@@ -415,22 +382,19 @@ def render_analysis_section(bundle, samples):
 
     if uploaded_file is not None:
         try:
-            # Process uploaded bytes using cv2.imdecode with NumPy directly in memory
-            file_bytes = np.frombuffer(uploaded_file.getvalue(), dtype=np.uint8)
-            decoded_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
-            if decoded_bgr is not None:
-                target_img_bgr = decoded_bgr
-                suffix = os.path.splitext(uploaded_file.name)[-1].lower()
-                if suffix not in [".jpg", ".jpeg", ".png"]:
-                    suffix = ".jpg"
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
-                    temp_path = tmp_file.name
-                    cv2.imwrite(temp_path, target_img_bgr)
-                    target_img_path = temp_path
+            raw = uploaded_file.getvalue()
+            if image_too_large(raw):
+                st.error(ERR_IMAGE_TOO_LARGE)
             else:
-                st.error("Invalid image file format. Please upload a valid JPG or PNG photograph.")
-        except Exception as e:
-            st.error(f"Error reading uploaded file: {e}")
+                # Decode the uploaded bytes in memory; nothing is written to disk
+                decoded_bgr = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if decoded_bgr is not None:
+                    target_img_bgr = decoded_bgr
+                else:
+                    st.error(ERR_UPLOAD_UNREADABLE)
+        except Exception:
+            logging.exception("Failed to read uploaded file")
+            st.error(ERR_UPLOAD_UNREADABLE)
     elif sample_selected_path is not None:
         target_img_path = sample_selected_path
         target_img_bgr = cv2.imread(target_img_path)
@@ -454,21 +418,17 @@ def render_analysis_section(bundle, samples):
         or ('prediction' not in st.session_state)
         or (st.session_state.get('active_image_id') != image_identifier)
         or (st.session_state.get('cached_temp') != user_temp)
-        or (st.session_state.get('cached_humidity') != user_humidity)
     )
 
     if should_run:
-        with st.spinner("Analyzing multi-spectral biomarkers & cellular degradation kinetics..."):
-            inference_input = target_img_path if target_img_path is not None else target_img_bgr
-            res = predict(inference_input, temperature_c=float(user_temp), humidity_pct=float(user_humidity))
+        with st.spinner("Analysing image…"):
+            res = predict(target_img_bgr, temperature_c=float(user_temp), bundle=bundle)
             st.session_state['prediction'] = res
             st.session_state['img_bgr'] = target_img_bgr
             st.session_state['user_temp'] = user_temp
-            st.session_state['user_humidity'] = user_humidity
-            st.session_state['active_stage'] = sample_selected_stage if (src_tab != "Upload Custom Photograph" and sample_selected_stage is not None) else res['predicted_stage']
+            st.session_state['dataset_label'] = sample_selected_stage if src_tab != "Upload Custom Photograph" else None
             st.session_state['active_image_id'] = image_identifier
             st.session_state['cached_temp'] = user_temp
-            st.session_state['cached_humidity'] = user_humidity
 
     if 'prediction' not in st.session_state:
         return
@@ -477,24 +437,36 @@ def render_analysis_section(bundle, samples):
     # PREDICTION RESULTS DASHBOARD
     # =========================================================================
     res = st.session_state['prediction']
+    if "error" in res:
+        st.error(res["error"])
+        return
     curr_bgr = st.session_state['img_bgr']
     img_b64 = image_to_base64(curr_bgr)
-    storage = res['storage_analysis']
-    curr = storage['current_conditions']
-    rec = storage['recommended_conditions']
 
-    # Commercial stage calibrated score
-    active_stage = st.session_state.get('active_stage', res['predicted_stage'])
-    calibrated_quality = calibrate_freshness(active_stage, res['quality_score_pct'])
-
-    stage_cfg = STAGE_RECOMMENDED_FRESHNESS.get(active_stage, STAGE_RECOMMENDED_FRESHNESS[1])
-    freshness_val = int(round(calibrated_quality))
-    days_val = round(res['remaining_shelf_life_days'], 1)
-    rec_days_val = round(rec['estimated_rsl_days'], 1)
-    diff_days = round(rec['additional_days_gained'], 1)
-    conf_val = res['confidence_pct']
-    quality_grade = res['quality_grade']
-    market_value = res['market_value_tier']
+    # Always the model's prediction; a dataset label (samples only) is shown separately.
+    group_name = res['ripeness_group_name']
+    stage_cfg = GROUP_BADGE_STYLE[res['ripeness_group']]
+    dataset_label = st.session_state.get('dataset_label')
+    label_text = f" · Dataset label: {GROUP_NAMES[STAGE_TO_GROUP[dataset_label]]}" if dataset_label else ""
+    window_val = res['sell_window']
+    window_pct = window_bar_pct(window_val)
+    days_val = round(res['days_left'], 1)
+    rec_days_val = res['days_at_recommended']
+    diff_days = res['days_gained']
+    temp_val = res['temperature_c']
+    rec_temp_val = res['recommended_storage_c']
+    gain_caption = ("Potential gain by cold storage" if temp_val > rec_temp_val
+                    else "Already in cold storage")
+    days_caption = (
+        res['early_warning_text'] if res['early_warning']
+        else f"Estimated days until end of shelf life at {temp_val}°C."
+    )
+    colour_note_html = (
+        f'<div style="font-size:12px; color:#4B5563;">{esc(COLOUR_ONLY_NOTE)}</div>' if res.get('colour_only') else ""
+    )
+    warnings_html = "".join(
+        f'<div style="font-size:12px; color:#4B5563;">⚠️ {esc(w)}</div>' for w in res['warnings']
+    )
 
     st.html("<div style='height:16px;'></div>")
 
@@ -511,21 +483,19 @@ def render_analysis_section(bundle, samples):
             <div style="flex:1; min-width:240px;">
                 <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
                     <span style="background:{stage_cfg['badge_bg']}; color:{stage_cfg['color']}; border:1px solid {stage_cfg['color']}33; font-size:12px; font-weight:700; padding:3px 12px; border-radius:9999px;">
-                        Stage {active_stage} · {stage_cfg['name']}
-                    </span>
-                    <span style="background:#FAF9F5; color:#111827; border:1px solid #E8EBE4; font-size:12px; font-weight:700; padding:3px 12px; border-radius:9999px;">
-                        {conf_val}% Confidence
+                        {group_name}
                     </span>
                     <span style="background:#EEF4F0; color:#1B4332; border:1px solid #D8E8DC; font-size:12px; font-weight:700; padding:3px 12px; border-radius:9999px;">
-                        {quality_grade.split('(')[0].strip()}
+                        Sell-by: {window_val}
                     </span>
                 </div>
                 <div style="font-size:22px; font-weight:800; color:#1B4332; letter-spacing:-0.02em; margin-bottom:4px;">
                     Hass Avocado <span style="font-size:14px; font-weight:500; color:#4B5563; font-style:italic;">(Persea americana)</span>
                 </div>
                 <div style="font-size:13px; color:#4B5563;">
-                    Inspected under current storage environment ({curr['temperature_c']}°C, {curr['humidity_pct']}% RH)
+                    Storage temperature: {temp_val}°C{label_text}
                 </div>
+                {colour_note_html}
             </div>
         </div>
 
@@ -537,18 +507,18 @@ def render_analysis_section(bundle, samples):
             <!-- Metric 1: Freshness -->
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:14px; padding:18px 22px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                    <span style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:#4B5563;">Freshness Index</span>
-                    <span style="font-size:12px; font-weight:700; color:#1B4332; background:#E8F0EA; padding:2px 8px; border-radius:6px;">{stage_cfg['name']}</span>
+                    <span style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:#4B5563;">Sell-by Window</span>
+                    <span style="font-size:12px; font-weight:700; color:#1B4332; background:#E8F0EA; padding:2px 8px; border-radius:6px;">{days_val} days left</span>
                 </div>
                 <div style="font-size:40px; font-weight:800; color:#1B4332; line-height:1.1; margin-bottom:8px;">
-                    {freshness_val}%
+                    {window_val}
                 </div>
                 <!-- Visual Progress Bar -->
                 <div style="width:100%; height:8px; background:#E8EBE4; border-radius:9999px; overflow:hidden; margin-bottom:8px;">
-                    <div style="width:{freshness_val}%; height:100%; background:linear-gradient(90deg, #52B788, #1B4332); border-radius:9999px;"></div>
+                    <div style="width:{window_pct}%; height:100%; background:linear-gradient(90deg, #52B788, #1B4332); border-radius:9999px;"></div>
                 </div>
                 <div style="font-size:12px; color:#4B5563;">
-                    Calibrated produce quality score matching USDA ripening standards.
+                    {res['action']}
                 </div>
             </div>
 
@@ -558,49 +528,20 @@ def render_analysis_section(bundle, samples):
                     <span style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:#4B5563;">Remaining Shelf Life</span>
                     <span style="font-size:12px; font-weight:700; color:#2D6A4F; background:#E8F0EA; padding:2px 8px; border-radius:6px;">Current Climate</span>
                 </div>
+                {warnings_html}
                 <div style="font-size:40px; font-weight:800; color:#111827; line-height:1.1; margin-bottom:8px;">
                     {days_val} <span style="font-size:20px; font-weight:600; color:#4B5563;">days</span>
                 </div>
                 <div style="font-size:12px; font-weight:700; color:#1B4332; margin-bottom:4px;">
-                    Commercial Valuation: {market_value}
+                    {group_name}
                 </div>
                 <div style="font-size:12px; color:#4B5563;">
-                    Estimated longitudinal days until Stage 5 senescent breakdown at {curr['temperature_c']}°C.
+                    {esc(days_caption)}
                 </div>
             </div>
         </div>
     </div>
     """)
-
-    # --- Pre-Visual Spoilage Alert Banner ---
-    if res.get('is_pre_visual_degradation', False):
-        st.html("""
-        <div style="background:#FEF3C7; border:1px solid #FCD34D; border-radius:14px; padding:16px 20px; margin-bottom:20px; display:flex; align-items:flex-start; gap:14px;">
-            <div style="font-size:20px;">⚠️</div>
-            <div>
-                <div style="font-size:14px; font-weight:700; color:#92400E; margin-bottom:2px;">
-                    Pre-Visual Degradation Alert: Internal Softening Detected
-                </div>
-                <div style="font-size:13px; color:#78350F; line-height:1.5;">
-                    The produce appears outwardly green and firm to casual human inspection, but spectral chlorophyll-to-anthocyanin drift and micro-texture metrics indicate internal enzymatic pectin breakdown is underway. Route ahead of older FIFO inventory.
-                </div>
-            </div>
-        </div>
-        """)
-    elif active_stage == 1:
-        st.html("""
-        <div style="background:#EEF4F0; border:1px solid #D8E8DC; border-radius:14px; padding:16px 20px; margin-bottom:20px; display:flex; align-items:flex-start; gap:14px;">
-            <div style="font-size:20px;">✅</div>
-            <div>
-                <div style="font-size:14px; font-weight:700; color:#1B4332; margin-bottom:2px;">
-                    Intact Cellular Tissue (Normal Exocarp Turgor)
-                </div>
-                <div style="font-size:13px; color:#2D6A4F; line-height:1.5;">
-                    Intact cellular walls with high firmness. Negligible internal degradation detected. Maximum post-harvest transit stability.
-                </div>
-            </div>
-        </div>
-        """)
 
     # --- Storage Condition & Optimization Panel ---
     st.html(f"""
@@ -609,21 +550,21 @@ def render_analysis_section(bundle, samples):
             Storage Microclimate & Shelf-Life Optimization
         </div>
         <p style="font-size:13px; color:#4B5563; margin-bottom:18px;">
-            Produce respiration kinetics scale exponentially with storage temperature according to Van 't Hoff's biological Q10 model.
+            Estimated days left at your storage temperature and at the recommended 10 °C.
         </p>
 
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:16px; margin-bottom:18px;">
             <!-- Current Microclimate -->
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:12px; padding:16px 18px;">
                 <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#4B5563; margin-bottom:6px;">Current Environment</div>
-                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{curr['temperature_c']}°C <span style="font-size:14px; font-weight:500; color:#4B5563;">/ {curr['humidity_pct']}% RH</span></div>
+                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{temp_val}°C</div>
                 <div style="font-size:12px; color:#4B5563;">Estimated Life: <b>{days_val} days</b></div>
             </div>
 
             <!-- Recommended Target -->
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:12px; padding:16px 18px;">
                 <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#4B5563; margin-bottom:6px;">Recommended Target</div>
-                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{rec['temperature_c']}°C <span style="font-size:14px; font-weight:500; color:#4B5563;">/ {rec['humidity_pct']}% RH</span></div>
+                <div style="font-size:20px; font-weight:800; color:#111827; margin-bottom:2px;">{rec_temp_val}°C</div>
                 <div style="font-size:12px; color:#4B5563;">Optimized Life: <b>{rec_days_val} days</b></div>
             </div>
 
@@ -631,12 +572,12 @@ def render_analysis_section(bundle, samples):
             <div style="background:#EEF4F0; border:1px solid #D8E8DC; border-radius:12px; padding:16px 18px;">
                 <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#1B4332; margin-bottom:6px;">Shelf-Life Extension</div>
                 <div style="font-size:24px; font-weight:800; color:#1B4332; margin-bottom:2px;">+{diff_days} Days</div>
-                <div style="font-size:12px; color:#2D6A4F;">Potential gain by cold storage</div>
+                <div style="font-size:12px; color:#2D6A4F;">{gain_caption}</div>
             </div>
         </div>
 
         <div style="background:#FAF9F5; border-left:4px solid #52B788; border-radius:6px; padding:12px 16px; font-size:13px; color:#111827; line-height:1.5;">
-            <b>Storage Directive:</b> {rec['recommendation_summary']}
+            <b>Storage Directive:</b> {esc(res['recommendation_text'])}
         </div>
     </div>
     """)
@@ -644,58 +585,47 @@ def render_analysis_section(bundle, samples):
     # =========================================================================
     # VISUAL ANALYTICS & DEEP DIVE (Tabs)
     # =========================================================================
-    st.html("<h3 style='font-size:19px; font-weight:800; color:#1B4332; margin:24px 0 12px 0;'>Visual Analytics & Biomarker Telemetry</h3>")
+    st.html("<h3 style='font-size:19px; font-weight:800; color:#1B4332; margin:24px 0 12px 0;'>Image Analysis</h3>")
 
-    sub_t1, sub_t2, sub_t3 = st.tabs(["🔬 Spectral Heatmap", "📊 CV Biomarkers", "📦 Dynamic FEFO Routing"])
+    sub_t1, sub_t2, sub_t3 = st.tabs(["🔬 Colour-change map", "📊 Image Features", "📦 Sell-by Window"])
 
     with sub_t1:
-        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Side-by-side comparison of natural exocarp optical RGB reflection against normalized pre-visual cellular degradation heatmap.</p>")
+        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>The photo next to a map of surface colour change relative to a fresh reference.</p>")
         col_rgb, col_heat = st.columns(2)
         with col_rgb:
-            st.image(cv2.cvtColor(curr_bgr, cv2.COLOR_BGR2RGB), caption="Natural RGB Surface Reflection", use_container_width=True)
+            st.image(cv2.cvtColor(curr_bgr, cv2.COLOR_BGR2RGB), caption="Original photo", use_container_width=True)
         with col_heat:
-            heatmap = generate_degradation_heatmap(curr_bgr)
-            st.image(heatmap, caption="Spectral Pre-Visual Degradation Heatmap Overlay", use_container_width=True)
+            heatmap = generate_colour_change_map(curr_bgr, bundle['feature_refs'])
+            st.image(heatmap, caption="Surface colour change relative to a fresh reference", use_container_width=True)
         st.html("""
         <div style="display:flex; justify-content:center; gap:20px; padding:8px 0; font-size:12px; color:#111827; font-weight:600;">
-            <span><span style="color:#DC2626; font-size:14px;">●</span> Red/Yellow: Internal enzymatic breakdown zones</span>
-            <span><span style="color:#2563EB; font-size:14px;">●</span> Blue/Green: Intact firm cellular tissue</span>
+            <span><span style="color:#DC2626; font-size:14px;">●</span> Warmer colours: more colour change from the fresh reference</span>
         </div>
         """)
 
     with sub_t2:
-        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Objective spectral, colorimetric, and micro-textural biomarkers extracted directly from the produce photograph.</p>")
-        bio = res['cv_biomarkers']
+        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Colour and texture measurements computed from the fruit pixels of the photo.</p>")
+        bio = res['features']
         bio_df = pd.DataFrame([
-            {"Biomarker": "CIE Lightness (L*)", "Value": f"{bio['cie_lightness_L']:.1f}", "Target Baseline": "124.4 (Stage 1)", "Biological Significance": "Quantifies peel darkening and loss of exocarp gloss"},
-            {"Biomarker": "CIE Chromaticity (a*)", "Value": f"{bio['cie_chromaticity_a']:.1f}", "Target Baseline": "116.9 (Green)", "Biological Significance": "Chlorophyll catabolism to anthocyanin / phenolic pigments"},
-            {"Biomarker": "Spectral Drift (ΔE)", "Value": f"{bio['delta_e_color_drift']:.1f}", "Target Baseline": "< 5.0 (Pristine)", "Biological Significance": "Euclidean perceptual distance from fresh baseline in Lab space"},
-            {"Biomarker": "Excess Green Index (ExG)", "Value": f"{bio['excess_green_chlorophyll']:.3f}", "Target Baseline": "> 0.25 (Healthy)", "Biological Significance": "Spectral chlorophyll density in outer exocarp cells"},
-            {"Biomarker": "Excess Red Index (ExR)", "Value": f"{bio['excess_red_browning']:.3f}", "Target Baseline": "< 0.05 (Negligible)", "Biological Significance": "Polyphenol oxidase enzymatic browning intensity"},
-            {"Biomarker": "GLCM Texture Energy", "Value": f"{bio['texture_energy']:.4f}", "Target Baseline": "~ 0.25–0.35", "Biological Significance": "Exocarp nodule uniformity and microscopic skin regularity"},
-            {"Biomarker": "Surface Roughness (Laplacian)", "Value": f"{bio['surface_roughness_laplacian']:.1f}", "Target Baseline": "~ 200–300", "Biological Significance": "Exocarp turgor pressure loss and microscopic wrinkling"}
+            {"Feature": "Lightness (L*)", "Value": f"{bio['lightness_L']:.1f}", "What it measures": "Mean lightness of the fruit skin"},
+            {"Feature": "Red–green (a*)", "Value": f"{bio['red_green_a']:.1f}", "What it measures": "Green–red colour balance"},
+            {"Feature": "Colour distance (ΔE)", "Value": f"{bio['colour_distance_deltaE']:.1f}", "What it measures": "Colour distance from a fresh reference"},
+            {"Feature": "Excess Green Index (ExG)", "Value": f"{bio['excess_green_index']:.3f}", "What it measures": "How much green dominates red and blue"},
+            {"Feature": "Excess Red Index (ExR)", "Value": f"{bio['excess_red_index']:.3f}", "What it measures": "How much red dominates green"},
+            {"Feature": "GLCM Texture Energy", "Value": f"{bio['texture_energy']:.4f}", "What it measures": "Uniformity of the skin texture"},
+            {"Feature": "Fine texture (Laplacian)", "Value": f"{bio['fine_texture_laplacian']:.1f}", "What it measures": "Fine texture / edge sharpness"}
         ])
         st.dataframe(bio_df, hide_index=True, use_container_width=True)
 
     with sub_t3:
-        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Automated First-Expired, First-Out (FEFO) logistics and retail execution directives to eliminate shrink.</p>")
-        fefo = res['fefo_recommendation']
+        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Sell-by window from the predicted ripeness group: one window and one action per group.</p>")
         st.html(f"""
         <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:14px; padding:20px 24px; box-shadow:0 2px 10px rgba(0,0,0,0.02);">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
-                <span style="font-size:16px; font-weight:800; color:#1B4332;">📦 Directive: {fefo['tier']}</span>
-                <span style="background:#E8F0EA; color:#1B4332; font-weight:700; font-size:13px; padding:3px 12px; border-radius:9999px;">
-                    Markdown Incentive: {fefo['discount_percent']}% Off
-                </span>
+                <span style="font-size:16px; font-weight:800; color:#1B4332;">📦 Window: {res['sell_window']}</span>
             </div>
             <div style="font-size:13px; color:#111827; margin-bottom:6px;">
-                <b>Action:</b> {fefo['action']}
-            </div>
-            <div style="font-size:13px; color:#111827; margin-bottom:6px;">
-                <b>Logistics Route:</b> {fefo['routing']}
-            </div>
-            <div style="font-size:13px; color:#111827;">
-                <b>Execution SLA:</b> <span style="font-weight:700; color:#2D6A4F;">{fefo['urgency']}</span>
+                <b>Action:</b> {res['action']}
             </div>
         </div>
         """)
@@ -716,8 +646,8 @@ def render_analysis_section(bundle, samples):
 # TAB 2: HOME & OVERVIEW (Comprehensive Product Presentation)
 # =============================================================================
 def render_home_section():
-    """Renders the comprehensive Home & Product Showcase page."""
-    st.html("""
+    """Renders the Home page."""
+    st.html(f"""
     <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:20px; padding:36px 38px; box-shadow:0 4px 20px rgba(20,54,40,0.04); margin-bottom:24px;">
         <div style="display:inline-flex; align-items:center; gap:8px; background:#EEF4F0; border:1px solid #D8E8DC; border-radius:9999px; padding:4px 14px; font-size:12px; font-weight:700; color:#1B4332; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:16px;">
             <span style="display:inline-block; width:8px; height:8px; background:#52B788; border-radius:50%;"></span>
@@ -727,7 +657,7 @@ def render_home_section():
             Know Your Fruit.<br/>Reduce Food Waste.
         </h1>
         <p style="font-size:16px; line-height:1.6; color:#111827; max-width:760px; margin-bottom:24px;">
-            KalFresh inspects fresh produce non-destructively through optical computer vision and biological degradation kinetics. Detect pre-visual softening, quantify remaining shelf life, and dynamically route commercial inventory before edible quality is lost.
+            KalFresh estimates a Hass avocado's ripeness group (Unripe, Ripening, Ready/past) from one photo, forecasts the days left until the end of its shelf life at your storage temperature, and gives a sell-by window and action for its group.
         </p>
 
         <!-- Metric Pillar Cards -->
@@ -738,19 +668,19 @@ def render_home_section():
                 <div style="font-size:12px; color:#111827; font-weight:600;">Persea americana</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:14px; padding:18px 20px;">
-                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Optical Biomarkers</div>
-                <div style="font-size:18px; font-weight:800; color:#1B4332;">37 CV Metrics</div>
-                <div style="font-size:12px; color:#111827; font-weight:600;">CIE L*a*b*, GLCM, Chlorophyll</div>
+                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Image Features</div>
+                <div style="font-size:18px; font-weight:800; color:#1B4332;">{len(FEATURE_NAMES)} features</div>
+                <div style="font-size:12px; color:#111827; font-weight:600;">Colour and texture</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:14px; padding:18px 20px;">
-                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Pre-Visual Detection</div>
-                <div style="font-size:18px; font-weight:800; color:#1B4332;">Zero-Day Latency</div>
-                <div style="font-size:12px; color:#111827; font-weight:600;">Before outward browning</div>
+                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Ripeness Group</div>
+                <div style="font-size:18px; font-weight:800; color:#1B4332;">3 groups</div>
+                <div style="font-size:12px; color:#111827; font-weight:600;">The dataset's own scale</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:14px; padding:18px 20px;">
-                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Storage Kinetic Gain</div>
-                <div style="font-size:18px; font-weight:800; color:#1B4332;">+10+ Days Life</div>
-                <div style="font-size:12px; color:#111827; font-weight:600;">Dynamic FEFO Inventory Action</div>
+                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Storage Advice</div>
+                <div style="font-size:18px; font-weight:800; color:#1B4332;">Days at 10 °C</div>
+                <div style="font-size:12px; color:#111827; font-weight:600;">Sell-by window and action</div>
             </div>
         </div>
     </div>
@@ -763,67 +693,55 @@ def render_home_section():
             <div style="font-size:20px; margin-bottom:8px;">⚠️</div>
             <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">The Hidden Shrink Crisis</div>
             <p style="font-size:14px; color:#111827; line-height:1.6; margin:0;">
-                Globally, 1.3 billion tonnes of food are wasted annually (UN SDG 12.3). Fresh produce undergoes internal pectin breakdown days before superficial skin discoloration appears. Legacy First-In, First-Out (FIFO) retail replenishment cannot detect this pre-visual collapse.
+                Globally, 1.3 billion tonnes of food are wasted annually (UN SDG 12.3). First-In, First-Out (FIFO) stock rotation ignores how ripe each fruit already is.
             </p>
         </div>
 
         <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:16px; padding:24px 26px;">
             <div style="font-size:20px; margin-bottom:8px;">💡</div>
-            <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">Non-Destructive Intelligence</div>
+            <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">Photo-Based Estimate</div>
             <p style="font-size:14px; color:#111827; line-height:1.6; margin:0;">
-                KalFresh replaces destructive penetrometers and subjective manual squeezing with multi-spectral colorimetry and texture entropy. Fruit remains 100% pristine and sellable while managers gain precise remaining shelf-life predictions in days.
+                KalFresh works from a photo, so the fruit is not touched. It predicts the ripeness group and the days of shelf life left from skin colour and texture measurements.
             </p>
         </div>
 
         <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:16px; padding:24px 26px;">
             <div style="font-size:20px; margin-bottom:8px;">📦</div>
-            <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">Dynamic FEFO Routing</div>
+            <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">Sell-by Windows</div>
             <p style="font-size:14px; color:#111827; line-height:1.6; margin:0;">
-                Instead of treating batches uniformly, KalFresh generates actionable First-Expired, First-Out directives: route fast-softening fruit to kitchen prep, trigger dynamic flash markdowns (15%–40%), or redirect resilient lots to cool storage retention.
+                KalFresh sorts each fruit into one of three ripeness groups (Unripe, Ripening, Ready/past), each with its own sell-by window and action. Days left is shown alongside, so the fruit closest to the end of its shelf life can be sold first (First-Expired, First-Out).
             </p>
         </div>
     </div>
     """)
 
-    # --- 5 Commercial Ripening Stages Breakdown ---
-    st.html("""
+    # --- 3 Ripeness Groups Breakdown ---
+    st.html(f"""
     <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:18px; padding:28px 32px; box-shadow:0 4px 16px rgba(20,54,40,0.04); margin-bottom:24px;">
         <div style="font-size:19px; font-weight:800; color:#1B4332; margin-bottom:6px;">
-            Commercial Ripening Classification Matrix
+            Ripeness Groups
         </div>
         <p style="font-size:13px; color:#4B5563; margin-bottom:18px;">
-            Calibrated to USDA and commercial packinghouse staging rubrics.
+            The dataset's five ripening stages, merged into three groups that look clearly different.
         </p>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:14px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px;">
             <div style="background:#FAF9F5; border-left:4px solid #1B4332; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#1B4332; text-transform:uppercase;">Stage 1 · 80–100%</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">Underripe (Hard)</div>
-                <div style="font-size:12px; color:#4B5563;">Intact cell walls, maximum shelf stability (~8–14 days remaining).</div>
-            </div>
-
-            <div style="background:#FAF9F5; border-left:4px solid #2D6A4F; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#2D6A4F; text-transform:uppercase;">Stage 2 · 50–60%</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">Breaking (Softening)</div>
-                <div style="font-size:12px; color:#4B5563;">Pre-visual pectin breakdown initiated before visible browning (~5–8 days).</div>
+                <div style="font-size:11px; font-weight:700; color:#1B4332; text-transform:uppercase;">Group 1</div>
+                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{GROUP_NAMES[1]}</div>
+                <div style="font-size:12px; color:#4B5563;">Stage 1 in the dataset. Firm and green; let it ripen.</div>
             </div>
 
             <div style="background:#FAF9F5; border-left:4px solid #D97706; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#D97706; text-transform:uppercase;">Stage 3 · 32–50%</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">Firm-Ripe</div>
-                <div style="font-size:12px; color:#4B5563;">Active cellular transition. Ideal for eye-level retail display (~3–5 days).</div>
-            </div>
-
-            <div style="background:#FAF9F5; border-left:4px solid #EA580C; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#EA580C; text-transform:uppercase;">Stage 4 · 15–32%</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">Ready-to-Eat</div>
-                <div style="font-size:12px; color:#4B5563;">Optimal organoleptic quality. Consume or sell within 24–48 hours (~1–3 days).</div>
+                <div style="font-size:11px; font-weight:700; color:#D97706; text-transform:uppercase;">Group 2</div>
+                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{GROUP_NAMES[2]}</div>
+                <div style="font-size:12px; color:#4B5563;">Stages 2–3 in the dataset. Colour is changing; sell before newer stock.</div>
             </div>
 
             <div style="background:#FAF9F5; border-left:4px solid #DC2626; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#DC2626; text-transform:uppercase;">Stage 5 · 0–15%</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">Overripe (Spoilage)</div>
-                <div style="font-size:12px; color:#4B5563;">Vascular browning and rancidity risk. Immediate bio-diversion / write-off (0 days).</div>
+                <div style="font-size:11px; font-weight:700; color:#DC2626; text-transform:uppercase;">Group 3</div>
+                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{GROUP_NAMES[3]}</div>
+                <div style="font-size:12px; color:#4B5563;">Stages 4–5 in the dataset. End of shelf life; sell today, use in prepared food, or remove.</div>
             </div>
         </div>
     </div>
@@ -834,63 +752,55 @@ def render_home_section():
 # TAB 3: ABOUT & ARCHITECTURE (Technical Documentation)
 # =============================================================================
 def render_about_section():
-    """Renders the comprehensive architectural and scientific documentation."""
-    st.html("""
+    """Renders the About page."""
+    st.html(f"""
     <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:20px; padding:36px 40px; box-shadow:0 4px 20px rgba(20,54,40,0.04); margin-bottom:24px;">
         <h2 style="font-size:26px; font-weight:800; color:#1B4332; margin-bottom:12px; letter-spacing:-0.02em;">
             About KalFresh & System Architecture
         </h2>
         <p style="font-size:15px; color:#111827; line-height:1.6; margin-bottom:22px;">
-            KalFresh was built for the <b>IIT Bombay Computer Vision AI Hackathon</b> to deploy state-of-the-art computer vision algorithms in service of global food security and supply chain optimization.
+            KalFresh was built for the <b>IIT Bombay Computer Vision AI Hackathon</b>. It is trained on a public photo dataset of Hass avocados stored at three temperatures. {IN_MEMORY_NOTE}
         </p>
 
         <h3 style="font-size:18px; font-weight:800; color:#1B4332; margin:22px 0 8px 0;">
-            1. The 5-Head LightGBM Coordinated Architecture
+            1. Models
         </h3>
         <p style="font-size:14px; color:#111827; line-height:1.6; margin-bottom:14px;">
-            Rather than relying on a single opaque black-box classifier, KalFresh deploys a specialized 5-Head LightGBM architecture that mirrors the multi-dimensional requirements of commercial agricultural logistics:
+            KalFresh uses LightGBM gradient-boosted trees trained on image features:
         </p>
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; margin-bottom:20px;">
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:10px; padding:14px 16px;">
-                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Head 1: Ripening Stage Classifier</div>
-                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Multiclass Gradient Boosted Decision Trees outputting class probabilities and confidence scores across Stages 1–5.</div>
+                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Ripening Stage Classifier</div>
+                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Predicts the ripening stage (1–5) from image features; stages are shown as 3 ripeness groups.</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:10px; padding:14px 16px;">
-                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Head 2: Longitudinal RSL Regressor</div>
-                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Predicts remaining shelf life in days until Stage 5 senescent breakdown trained against ground-truth fruit trajectories.</div>
+                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Shelf-Life Regressor</div>
+                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Predicts the days left until the end of shelf life, learned from each fruit's photographed days.</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:10px; padding:14px 16px;">
-                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Head 3: Temperature-Conditioned RSL</div>
-                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Conditions shelf life on empirical storage temperatures (10°C–23°C trials) with biological Q10 kinetic scaling for ambient deviations.</div>
-            </div>
-            <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:10px; padding:14px 16px;">
-                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Head 4: Internal Degradation Regressor</div>
-                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Quantifies cellular breakdown index (0%–100%) to flag pre-visual internal softening before peel browning occurs.</div>
-            </div>
-            <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:10px; padding:14px 16px;">
-                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Head 5: Commercial Quality Regressor</div>
-                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Evaluates commercial grade (Grade A, B, C, Reject) and market value realization tiers for retail merchandisers.</div>
+                <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Temperature-Conditioned Shelf Life</div>
+                <div style="font-size:12px; color:#4B5563; line-height:1.5;">The same target with the storage-group temperature (10, 20 or 23 °C) as an extra input.</div>
             </div>
         </div>
 
         <h3 style="font-size:18px; font-weight:800; color:#1B4332; margin:22px 0 8px 0;">
-            2. Feature Engineering: 37 Calibrated CV Biomarkers
+            2. Image Features ({len(FEATURE_NAMES)})
         </h3>
         <p style="font-size:14px; color:#111827; line-height:1.6; margin-bottom:12px;">
-            From each input produce photograph, KalFresh executes Otsu foreground segmentation followed by morphological cleanup, extracting 37 optical biomarkers:
+            From each photo, KalFresh separates the fruit from the background (Otsu threshold plus clean-up) and computes {len(FEATURE_NAMES)} features from the fruit pixels:
         </p>
         <ul style="font-size:13px; color:#111827; line-height:1.8; margin-left:20px; margin-bottom:20px;">
-            <li><b>Colorimetric Chromaticity:</b> CIE L*a*b* calibrated space, HSV cylindrical coordinates, and normalized RGB channels.</li>
-            <li><b>Vegetation & Senescence Pigment Indices:</b> Excess Green (ExG = 2G - R - B), Excess Red (ExR = 1.4R - G), and Normalized Difference Chlorophyll Index (NDCI).</li>
-            <li><b>Micro-Textural Surface Entropy:</b> Gray-Level Co-occurrence Matrix (GLCM) contrast, energy, homogeneity, and Laplacian variance quantifying microscopic skin nodulation turgor.</li>
-            <li><b>Spatial Heterogeneity & Necrosis:</b> 10th percentile lightness (p10_L), 90th percentile red chroma (p90_a), and localized surface necrosis percentage (decay_pct).</li>
+            <li><b>Colour statistics:</b> CIE L*a*b*, HSV and normalised RGB means and spreads.</li>
+            <li><b>Colour indices:</b> Excess Green (ExG = 2G - R - B), Excess Red (ExR = 1.4R - G) and a green–red difference index (NDCI).</li>
+            <li><b>Texture:</b> Gray-Level Co-occurrence Matrix (GLCM) contrast, energy and homogeneity, and Laplacian variance (fine texture).</li>
+            <li><b>Spread statistics:</b> 10th percentile lightness (p10_L), 90th percentile red–green value (p90_a), and the share of dark skin pixels (dark_skin_pct).</li>
         </ul>
 
         <h3 style="font-size:18px; font-weight:800; color:#1B4332; margin:22px 0 8px 0;">
-            3. Zero Data Leakage Validation Protocol
+            3. Validation
         </h3>
         <p style="font-size:14px; color:#111827; line-height:1.6; margin-bottom:0;">
-            Models were trained and evaluated strictly using fruit-level specimen splits: all longitudinal observations of a specific fruit specimen belong exclusively to either train or test, ensuring strict generalization to unseen produce in real commercial operations.
+            All photos of one fruit are in either the training set or the test set, never both.
         </p>
     </div>
     """)
@@ -900,7 +810,7 @@ def render_about_section():
 # FOOTER COMPONENT
 # =============================================================================
 def render_footer():
-    """Renders the clean, minimal SaaS footer."""
+    """Render the page footer."""
     st.html("""
     <div style="margin-top:36px; padding-top:20px; border-top:1px solid #E8EBE4; text-align:center; font-size:12px; color:#4B5563; line-height:1.6;">
         <div style="font-weight:800; color:#1B4332; margin-bottom:4px; font-size:13px;">
@@ -910,7 +820,7 @@ def render_footer():
             Predicting the Unseen: Pre-Visual Food Waste Mitigation · IIT Bombay Computer Vision AI Hackathon
         </div>
         <div style="font-size:11px; color:#6B7280; margin-top:4px; max-width:640px; margin-left:auto; margin-right:auto;">
-            Disclaimer: Predictions are computational estimates based on computer vision biomarkers and calibrated storage kinetics. They are intended as operational decision-support intelligence and should not replace certified physical phytosanitary inspection.
+            Disclaimer: Predictions are estimates from models trained on one public avocado photo dataset. Use them as decision support, not as a replacement for physical inspection.
         </div>
     </div>
     """)
@@ -920,12 +830,12 @@ def render_footer():
 # MAIN APPLICATION CONTROLLER
 # =============================================================================
 def main():
-    apply_saas_styling()
+    apply_styling()
 
     # Model Ingestion
-    bundle = load_model()
+    bundle, load_error = load_model()
     if bundle is None:
-        st.error("Model bundle not found. Please verify `models/model_bundle.joblib` exists or run `python train.py`.")
+        st.error(load_error)
         st.stop()
 
     samples = load_sample_dataset()

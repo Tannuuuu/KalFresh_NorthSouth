@@ -1,402 +1,280 @@
 """
-predict.py - Standalone Computer Vision Inference for Pre-Visual Food Waste Mitigation & Quality Prediction
+predict.py - Run the trained models on one avocado photo.
 
-Performs inference on a produce image:
-- Extracts CV colorimetric, spectral, and micro-textural features
-- Predicts Ripening / Degradation Stage (1-5)
-- Predicts Remaining Shelf Life (RSL in Days)
-- Predicts Internal Degradation Severity Index (0-100%)
-- Predicts Commercial Produce Quality Score (0-100%) and Grade (Grade A, B, C, Reject)
-- Issues Pre-Visual Spoilage Alerts before human-visible decay appears
-- Generates Dynamic FEFO (First-Expired, First-Out) Supply Chain Routing Actions
+predict(image, temperature_c, bundle) takes a file path or BGR/BGRA/grey array and a
+storage temperature (°C) and returns the predicted ripeness group (Unripe, Ripening, Ready/past; from the 5-stage model), the days left until
+the end of shelf life at that temperature, the sell-by window and its action, a storage
+recommendation, warnings and a few image features - or {"error": "<message>"}.
+
+Days left at temperature T: max(0, pred_ref / Q10 ** ((T - T_REF_C) / 10)), where
+pred_ref is the model's prediction at the reference temperature and Q10 was fitted
+from the data (see train.py).
 """
 
+import argparse
+import hashlib
+import json
 import os
 import sys
-import json
-import argparse
+
 import joblib
-import numpy as np
 import pandas as pd
 
-from features import extract_features, FEATURE_NAMES
+from config import (
+    CHILLING_WARNING_C, COLOUR_FEATURES, COLOUR_RANGE_MARGIN, ERR_PALE, FLESH_MAX_FRAC, DEFAULT_TEMPERATURE_C, EARLY_WARNING_DAYS, ERR_NO_FRUIT, ERR_OOD, ERR_TEMP_RANGE,
+    GROUP_TEMP_C, HEAT_WARNING_C, MODEL_PATH, OOD_MAX_FEATURES_OUT, RECOMMEND_ALREADY_COLD, RECOMMEND_MOVE,
+    GROUP_NAMES, RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, STAGE_TO_GROUP, T_REF_C, TEMP_MAX_C, TEMP_MIN_C,
+    WARN_CHILL, WARN_HEAT,
+)
+from features import FEATURE_NAMES, extract_features
 
-MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "model_bundle.joblib")
-
-STAGE_METADATA = {
-    1: {
-        "name": "Underripe (Hard/Intact)",
-        "visual_appearance": "Dark green, firm, intact exocarp",
-        "internal_state": "Intact cellular walls, high turgor pressure, negligible degradation",
-        "pre_visual_alert": "NORMAL: No internal degradation detected"
-    },
-    2: {
-        "name": "Breaking (Pre-Visual Degradation)",
-        "visual_appearance": "Appears green/fresh to casual inspection",
-        "internal_state": "Enzymatic pectin breakdown initiated; chlorophyll degradation underway",
-        "pre_visual_alert": "ALERT: Pre-visual internal softening initiated before overt browning"
-    },
-    3: {
-        "name": "Firm-Ripe (Stage 1)",
-        "visual_appearance": "Slight hue transition, predominantly green-olive",
-        "internal_state": "Active cell wall breakdown, early edible state",
-        "pre_visual_alert": "ACTIVE TRANSITION: Approaching peak edible maturity"
-    },
-    4: {
-        "name": "Optimal Ripe (Stage 2)",
-        "visual_appearance": "Dark brown-green, yields to gentle pressure",
-        "internal_state": "Peak organoleptic quality, maximum sensory appeal",
-        "pre_visual_alert": "PEAK QUALITY: Must be sold/consumed within 24-48 hours"
-    },
-    5: {
-        "name": "Overripe / Spoilage",
-        "visual_appearance": "Blackened skin, overt visual senescence",
-        "internal_state": "Internal structural collapse, vascular browning, rancidity risk",
-        "pre_visual_alert": "SPOILED: Product unsellable, high waste risk"
-    }
+# Output feature name -> internal feature name
+OUTPUT_FEATURES = {
+    "lightness_L": "l_mean",
+    "red_green_a": "a_mean",
+    "colour_distance_deltaE": "delta_e",
+    "excess_green_index": "exg",
+    "excess_red_index": "exr",
+    "dark_skin_pct": "dark_skin_pct",
+    "texture_energy": "glcm_energy",
+    "fine_texture_laplacian": "laplacian_var",
 }
 
-
-def compute_quality_grade(stage: int, rsl_days: float, quality_score: float, decay_pct: float = 0.0) -> dict:
-    """
-    Calibrate commercial produce quality grade from stage, RSL, quality score, and localized surface necrosis.
-    """
-    if stage == 5 or quality_score < 25.0 or rsl_days <= 0.5 or decay_pct >= 35.0:
-        return {
-            "grade": "Reject (Bio-Divert)",
-            "tier_code": "REJECT",
-            "market_value": "0% (Write-off)",
-            "summary": "Senescent/decayed with significant necrotic breakdown. Unsafe/unfit for retail sale."
-        }
-    elif stage == 4 or quality_score < 45.0 or rsl_days <= 2.0 or decay_pct >= 18.0:
-        return {
-            "grade": "Grade C (Markdown / Deli Repurpose)",
-            "tier_code": "GRADE_C",
-            "market_value": "50% - 70% of standard retail",
-            "summary": "Soft ripe / early necrosis. Route immediately to kitchen/deli or flash discount."
-        }
-    elif stage == 3 or quality_score < 70.0 or rsl_days <= 5.0 or decay_pct >= 8.0:
-        return {
-            "grade": "Grade B (Standard Retail Display)",
-            "tier_code": "GRADE_B",
-            "market_value": "85% - 100% of standard retail",
-            "summary": "Firm-ripe edible maturity. Ideal for eye-level promotional displays."
-        }
-    else:
-        return {
-            "grade": "Grade A (Premium Fresh)",
-            "tier_code": "GRADE_A",
-            "market_value": "100% Full Retail Value",
-            "summary": "Pristine exocarp turgor, intact cellular walls, maximum shelf stability."
-        }
+_BUNDLE_CACHE = {}
 
 
-def get_fefo_action(rsl_days: float, stage: int, quality_tier: str) -> dict:
-    """
-    Map predicted RSL, stage, and quality tier to dynamic FEFO supply chain actions.
-    """
-    if quality_tier == "REJECT" or stage == 5 or rsl_days <= 0.5:
-        return {
-            "tier": "Decommission / Bio-Divert",
-            "action": "Immediate removal from retail display",
-            "discount_percent": 100,
-            "routing": "Divert to composting or anaerobic digestion to prevent spore transmission",
-            "urgency": "Immediate (0 hours)"
-        }
-    elif quality_tier == "GRADE_C" or rsl_days <= 2.0 or stage == 4:
-        return {
-            "tier": "Critical Shelf-Life (Flash Markdown / Kitchen Repurposing)",
-            "action": "Apply dynamic 30% - 50% discount OR route directly to deli/food service",
-            "discount_percent": 40,
-            "routing": "Repurpose into processed goods (e.g., guacamole, prepared bowls) before spoilage",
-            "urgency": "High (within 12-24 hours)"
-        }
-    elif quality_tier == "GRADE_B" or rsl_days <= 5.0 or stage == 3:
-        return {
-            "tier": "Priority Sale (FEFO Fast-Track)",
-            "action": "Move to front-of-store eye-level promotional displays with 15% incentive",
-            "discount_percent": 15,
-            "routing": "Fast-track retail floor placement ahead of older FIFO lots",
-            "urgency": "Medium (within 48-72 hours)"
-        }
-    else:
-        return {
-            "tier": "Standard Retail Inventory",
-            "action": "Maintain at standard price; standard shelf storage",
-            "discount_percent": 0,
-            "routing": "Normal retail display or cool storage retention",
-            "urgency": "Low (> 5 days buffer)"
-        }
-
-
-def predict(
-    image_input,
-    model_bundle_path: str = MODEL_PATH,
-    temperature_c: float = 20.0,
-    humidity_pct: float = 65.0
-) -> dict:
-    """
-    Run full prediction pipeline on a single image (file path or numpy BGR array),
-    conditioned on storage environment.
-    """
-    if not os.path.exists(model_bundle_path):
-        raise FileNotFoundError(
-            f"Trained model not found at {model_bundle_path}. Please run `python train.py` first."
+def check_bundle(bundle: dict) -> dict:
+    """Raise ValueError if the bundle was trained on different features than this code computes."""
+    if list(bundle.get("feature_names", [])) != list(FEATURE_NAMES):
+        raise ValueError(
+            "Model bundle feature names do not match features.FEATURE_NAMES; retrain with `python train.py`."
         )
+    if list(bundle.get("colour_feature_names", [])) != list(COLOUR_FEATURES):
+        raise ValueError("Model bundle has no colour-only model matching config.COLOUR_FEATURES; retrain.")
+    return bundle
 
-    bundle = joblib.load(model_bundle_path)
-    stage_clf = bundle['stage_clf']
-    rsl_reg = bundle['rsl_reg']
-    temp_rsl_reg = bundle.get('temp_rsl_reg', None)
-    deg_reg = bundle['deg_reg']
-    quality_reg = bundle.get('quality_reg', None)
 
-    # Extract CV features
-    feats_dict = extract_features(image_input)
-    feat_df = pd.DataFrame([feats_dict])[FEATURE_NAMES]
+def bundle_hash_path(path: str) -> str:
+    """models/model_bundle.joblib -> models/model_bundle.sha256"""
+    return os.path.splitext(path)[0] + ".sha256"
 
-    # Predict Stage
-    pred_stage = int(stage_clf.predict(feat_df)[0])
-    stage_probs = stage_clf.predict_proba(feat_df)[0]
-    stage_conf = float(np.max(stage_probs) * 100.0)
 
-    # Base RSL
-    pred_rsl = float(np.clip(rsl_reg.predict(feat_df)[0], 0.0, None))
+def file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
-    # Predict Internal Degradation Index
-    pred_deg = float(np.clip(deg_reg.predict(feat_df)[0], 0.0, 100.0))
 
-    # Predict Commercial Quality Score
-    if quality_reg is not None:
-        pred_qual = float(np.clip(quality_reg.predict(feat_df)[0], 0.0, 100.0))
+def verify_bundle_file(path: str) -> None:
+    """Raise RuntimeError unless the file's SHA-256 matches the stored hash next to it."""
+    hash_file = bundle_hash_path(path)
+    if not os.path.exists(hash_file):
+        raise RuntimeError(f"No SHA-256 file for the model bundle ({hash_file}); refusing to load it.")
+    with open(hash_file, encoding="utf-8") as f:
+        expected = f.read().split()[0].lower()
+    if file_sha256(path) != expected:
+        raise RuntimeError("Model bundle SHA-256 does not match models/model_bundle.sha256; refusing to load it.")
+
+
+def load_bundle(path: str = MODEL_PATH) -> dict:
+    """Load the local model bundle once per process (cached by path), after checking its SHA-256.
+    Bundles are only ever loaded from this repository's models/ folder, never from an upload or URL."""
+    if path not in _BUNDLE_CACHE:
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"Trained model not found at {path}. Run `python train.py` first.")
+        verify_bundle_file(path)
+        _BUNDLE_CACHE[path] = check_bundle(joblib.load(path))
+    return _BUNDLE_CACHE[path]
+
+
+def ripeness_group(stage: int) -> int:
+    """Ripeness group (1 Unripe, 2 Ripening, 3 Ready/past) for a predicted stage."""
+    if stage not in STAGE_TO_GROUP:
+        raise ValueError(f"No ripeness group for stage={stage}")
+    return STAGE_TO_GROUP[stage]
+
+
+def sell_window(group: int) -> dict:
+    """Sell-by window and action for a ripeness group (config.SELL_WINDOWS)."""
+    for w in SELL_WINDOWS:
+        if w["group"] == group:
+            return {"window": w["window"], "action": w["action"]}
+    raise ValueError(f"No sell window for group={group}")
+
+
+def get_fefo_action(group: int) -> dict:
+    """FEFO action for a fruit: depends only on its ripeness group."""
+    return sell_window(group)
+
+
+def early_warning(stage: int, days_left: float) -> tuple:
+    """Return (flag, text): fruit that looks unripe but is forecast to end shelf life soon."""
+    flag = bool(stage <= 2 and days_left <= EARLY_WARNING_DAYS)
+    text = f"Looks unripe, but forecast to reach end of shelf life within {days_left:.1f} days."
+    return flag, text
+
+
+def shelf_life_at_temp(pred_ref: float, temp_c: float, q10: float, t_ref_c: float = T_REF_C) -> float:
+    """Days left at temp_c from the prediction at the reference temperature (unrounded)."""
+    return max(0.0, pred_ref / q10 ** ((temp_c - t_ref_c) / 10.0))
+
+
+def temperature_warnings(temp_c: float) -> list:
+    """Warnings only below 10 °C (chilling) and above 40 °C (heat)."""
+    warnings = []
+    if temp_c > HEAT_WARNING_C:
+        warnings.append(WARN_HEAT)
+    if temp_c < CHILLING_WARNING_C:
+        warnings.append(WARN_CHILL)
+    return warnings
+
+
+def widen_ranges(ranges: dict, margin: float) -> dict:
+    """Extend each (low, high) by `margin` times its width on both sides."""
+    return {f: (lo - margin * (hi - lo), hi + margin * (hi - lo)) for f, (lo, hi) in ranges.items()}
+
+
+def count_out_of_range(features: dict, ranges: dict) -> int:
+    """Number of features outside the training percentile range."""
+    return sum(not (lo <= features[f] <= hi) for f, (lo, hi) in ranges.items())
+
+
+def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: dict = None,
+            normalise_colour: bool = True) -> dict:
+    """Run the pipeline on one image. Returns the result dict or {"error": message}."""
+    temperature_c = float(temperature_c)
+    if not TEMP_MIN_C <= temperature_c <= TEMP_MAX_C:
+        return {"error": ERR_TEMP_RANGE}
+    bundle = check_bundle(bundle) if bundle is not None else load_bundle()
+
+    extracted = extract_features(image_input, bundle["feature_refs"], normalise=normalise_colour)
+    if not extracted["ok"]:
+        return {"error": ERR_NO_FRUIT}
+    feats = extracted["features"]
+    ranges = bundle["feature_ranges"]
+    colour_only = count_out_of_range(feats, ranges) > OOD_MAX_FEATURES_OUT
+    if colour_only:
+        # Unusual photo: pale flesh-like areas are refused; otherwise use the colour-only model
+        # when the colour features are within the (widened) training range.
+        if extracted["flesh_share"] > FLESH_MAX_FRAC:
+            return {"error": ERR_PALE}
+        names = bundle["colour_feature_names"]
+        colour_ranges = widen_ranges({f: ranges[f] for f in names}, COLOUR_RANGE_MARGIN)
+        if count_out_of_range({f: feats[f] for f in names}, colour_ranges) > OOD_MAX_FEATURES_OUT:
+            return {"error": ERR_OOD}
+        stage_model, rsl_model = bundle["colour_stage_model"], bundle["colour_rsl_ref_reg"]
     else:
-        pred_qual = float(np.clip(100.0 - pred_deg, 0.0, 100.0))
+        names, stage_model, rsl_model = FEATURE_NAMES, bundle["stage_model"], bundle["rsl_ref_reg"]
 
-    decay_pct = float(feats_dict.get('decay_pct', 0.0))
+    feat_df = pd.DataFrame([feats])[list(names)]
+    stage = int(stage_model.predict(feat_df)[0])
+    pred_ref = float(rsl_model.predict(feat_df)[0])
+    q10, t_ref = bundle["q10"], bundle["t_ref_c"]
 
-    # Post-harvest pathological override: If surface necrosis / rot exceeds 35%,
-    # product is objectively in advanced senescent collapse regardless of localized green patches
-    if decay_pct >= 50.0:
-        pred_stage = 5
-        pred_rsl = 0.0
-        pred_qual = min(pred_qual, 10.0)
-        pred_deg = max(pred_deg, 90.0)
-    elif decay_pct >= 30.0:
-        pred_stage = max(pred_stage, 4)
-        pred_rsl = min(pred_rsl, 1.5)
-        pred_qual = min(pred_qual, 30.0)
-        pred_deg = max(pred_deg, 75.0)
-
-    # Storage-Conditioned RSL & Practical Recommendation
-    is_overripe = (pred_stage == 5) or (decay_pct >= 50.0) or (pred_qual <= 10.0)
-    rec_temp = 10.0  # Dataset T10 nominal cold storage temperature
-    rec_humidity = 85.0  # Dataset T10 nominal cold storage relative humidity
-
-    if is_overripe:
-        current_rsl = 0.0
-        recommended_rsl = 0.0
-        additional_days = 0.0
-        recommendation_note = (
-            "Produce has reached full senescence / decay (Stage 5). "
-            "Cold storage cannot reverse cellular breakdown or restore shelf life."
-        )
+    # Round once for output; days gained is the difference of the shown numbers.
+    days_out = round(shelf_life_at_temp(pred_ref, temperature_c, q10, t_ref), 1)
+    if temperature_c > RECOMMENDED_STORAGE_C:
+        rec_temp = RECOMMENDED_STORAGE_C
+        days_rec = round(shelf_life_at_temp(pred_ref, rec_temp, q10, t_ref), 1)
+        gain = round(days_rec - days_out, 1)
+        rec_text = RECOMMEND_MOVE.format(temp=temperature_c, rec=rec_temp, gain=gain)
     else:
-        if temp_rsl_reg is not None:
-            # 1. Recommended condition (10°C, supported by T10 group)
-            feat_rec = feat_df.copy()
-            feat_rec['storage_temp'] = rec_temp
-            recommended_rsl = float(np.clip(temp_rsl_reg.predict(feat_rec)[0], 0.0, None))
+        # Already cold-stored: warming to 10 °C would shorten life, so keep the current temperature.
+        rec_temp, days_rec, gain = float(temperature_c), days_out, 0.0
+        rec_text = RECOMMEND_ALREADY_COLD
 
-            # 2. Current condition (at user temperature)
-            feat_curr = feat_df.copy()
-            clamped_temp = float(np.clip(temperature_c, 10.0, 23.0))
-            feat_curr['storage_temp'] = clamped_temp
-            base_temp_rsl = float(np.clip(temp_rsl_reg.predict(feat_curr)[0], 0.0, None))
-
-            # Biological Q10 kinetic adjustment if outside 10-23°C experimental range
-            if temperature_c > 23.0:
-                q10_factor = 2.0 ** ((temperature_c - 23.0) / 10.0)
-                current_rsl = max(0.5, base_temp_rsl / q10_factor)
-            elif temperature_c < 10.0:
-                current_rsl = base_temp_rsl * 1.10
-            else:
-                current_rsl = base_temp_rsl
-        else:
-            # Fallback scaling
-            current_rsl = pred_rsl * (2.0 ** (-(temperature_c - 15.0) / 10.0))
-            recommended_rsl = pred_rsl * (2.0 ** (-(rec_temp - 15.0) / 10.0))
-
-        current_rsl = round(float(np.clip(current_rsl, 0.0, 25.0)), 1)
-        recommended_rsl = round(float(np.clip(recommended_rsl, current_rsl, 25.0)), 1)
-        additional_days = round(max(0.0, recommended_rsl - current_rsl), 1)
-
-        if temperature_c <= 10.5:
-            recommendation_note = (
-                "Fruit is already stored at or below recommended cold-storage temperature (10°C). "
-                "No additional shelf-life extension is expected."
-            )
-            additional_days = 0.0
-        elif additional_days > 0:
-            recommendation_note = (
-                f"Transferring fruit from current {temperature_c:.1f}°C to recommended 10.0°C cold storage "
-                f"slows cellular respiration, extending estimated shelf life by +{additional_days:.1f} days."
-            )
-        else:
-            recommendation_note = "No additional shelf-life extension is expected at this ripening maturity."
-
-    stage_info = STAGE_METADATA.get(pred_stage, {})
-    quality_info = compute_quality_grade(pred_stage, current_rsl, pred_qual, decay_pct)
-    fefo_action = get_fefo_action(current_rsl, pred_stage, quality_info['tier_code'])
-
-    # Pre-Visual Detection flag:
-    # Triggered when produce looks outwardly fresh (Stage 1 or 2) but has internal degradation
-    is_pre_visual = (pred_stage in [1, 2]) and (pred_deg >= 22.0 or current_rsl < 8.0)
-
-    result = {
+    group = ripeness_group(stage)
+    window = sell_window(group)
+    warn_flag, warn_text = early_warning(stage, days_out)
+    return {
         "image_path": image_input if isinstance(image_input, str) else "uploaded_image",
-        "predicted_stage": pred_stage,
-        "stage_name": stage_info.get("name", "Unknown"),
-        "confidence_pct": round(stage_conf, 1),
-        "quality_score_pct": round(pred_qual, 1),
-        "quality_grade": quality_info["grade"],
-        "quality_tier_code": quality_info["tier_code"],
-        "quality_summary": quality_info["summary"],
-        "market_value_tier": quality_info["market_value"],
-        "remaining_shelf_life_days": current_rsl,
-        "internal_degradation_index_pct": round(pred_deg, 1),
-        "surface_decay_pct": round(decay_pct, 1),
-        "pre_visual_alert": stage_info.get("pre_visual_alert", ""),
-        "is_pre_visual_degradation": bool(is_pre_visual),
-        "visual_appearance": stage_info.get("visual_appearance", ""),
-        "internal_biological_state": stage_info.get("internal_state", ""),
-        "fefo_recommendation": fefo_action,
-        "storage_analysis": {
-            "current_conditions": {
-                "temperature_c": round(float(temperature_c), 1),
-                "humidity_pct": round(float(humidity_pct), 1),
-                "estimated_rsl_days": current_rsl,
-                "is_out_of_dataset_range": bool(temperature_c < 10.0 or temperature_c > 23.0),
-                "range_explanation": (
-                    f"Current temperature ({temperature_c:.1f}°C) is outside the nominal experimental trial range (10°C–23°C); "
-                    f"decay rate is estimated using biological Q10 kinetics extrapolated from ambient."
-                    if (temperature_c < 10.0 or temperature_c > 23.0) else
-                    "Current temperature is within the validated empirical dataset range (10°C–23°C)."
-                )
-            },
-            "recommended_conditions": {
-                "temperature_c": rec_temp,
-                "humidity_pct": rec_humidity,
-                "estimated_rsl_days": recommended_rsl,
-                "additional_days_gained": additional_days,
-                "recommendation_summary": recommendation_note,
-                "humidity_guideline_note": (
-                    "Relative humidity (85% RH) is a recognized post-harvest commercial guideline to minimize fruit "
-                    "water loss and shriveling, rather than an independently model-optimized value (the dataset metadata "
-                    "does not independently vary RH)."
-                )
-            }
-        },
-        "cv_biomarkers": {
-            "cie_lightness_L": round(feats_dict['l_mean'], 1),
-            "cie_chromaticity_a": round(feats_dict['a_mean'], 1),
-            "delta_e_color_drift": round(feats_dict['delta_e'], 1),
-            "excess_green_chlorophyll": round(feats_dict['exg'], 3),
-            "excess_red_browning": round(feats_dict['exr'], 3),
-            "browning_ratio": round(feats_dict['browning_ratio'], 3),
-            "surface_necrosis_decay_pct": round(decay_pct, 1),
-            "texture_energy": round(feats_dict['glcm_energy'], 4),
-            "surface_roughness_laplacian": round(feats_dict['laplacian_var'], 1)
-        }
+        "ripening_stage": stage,
+        "ripening_stage_name": STAGE_NAMES[stage],
+        "ripeness_group": group,
+        "ripeness_group_name": GROUP_NAMES[group],
+        "days_left": days_out,
+        "temperature_c": round(temperature_c, 1),
+        "sell_window": window["window"],
+        "action": window["action"],
+        "early_warning": warn_flag,
+        "early_warning_text": warn_text,
+        "recommended_storage_c": rec_temp,
+        "days_at_recommended": days_rec,
+        "days_gained": gain,
+        "recommendation_text": rec_text,
+        "warnings": temperature_warnings(temperature_c) + list(extracted["warnings"]),
+        "colour_only": colour_only,
+        "features": {out: round(float(feats[src]), 3) for out, src in OUTPUT_FEATURES.items()},
     }
-    return result
+
+
+def _dataset_image(file_name: str) -> str:
+    from dataset import image_path_for
+
+    path = image_path_for(file_name)
+    if not os.path.exists(path):
+        sys.exit(f"Error: no dataset image named {file_name}")
+    return path
+
+
+def _sample_image(sample: int, group: str) -> str:
+    from dataset import IMAGE_DIR
+
+    tag = f"_{sample:03d}_"
+    files = sorted(f for f in os.listdir(IMAGE_DIR) if f.startswith(f"{group}_") and tag in f and f.endswith(".jpg"))
+    if not files:
+        sys.exit(f"Error: no images for sample {sample} in group {group}")
+    return os.path.join(IMAGE_DIR, files[0])
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Predict Produce Quality, Internal Degradation & Remaining Shelf Life"
-    )
-    parser.add_argument("--image", type=str, help="Path to input produce image")
-    parser.add_argument("--sample", type=int, help="Sample avocado ID from dataset to test")
-    parser.add_argument("--temp", type=float, default=20.0, help="Current storage temperature in °C")
-    parser.add_argument("--humidity", type=float, default=65.0, help="Current relative humidity in %")
-    parser.add_argument("--json", action="store_true", help="Output results in raw JSON format")
+    parser = argparse.ArgumentParser(description="Predict avocado ripening stage and days of shelf life left")
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--image", type=str, help="Path to an avocado photo")
+    src.add_argument("--sample", type=int, help="Dataset fruit number (needs --group)")
+    src.add_argument("--file", type=str, help="Dataset `File Name`, e.g. T20_d01_001_a_1 (exact match)")
+    parser.add_argument("--group", choices=sorted(GROUP_TEMP_C), help="Storage group for --sample")
+    parser.add_argument("--temp", type=float, default=DEFAULT_TEMPERATURE_C, help="Storage temperature in °C")
+    parser.add_argument("--json", action="store_true", help="Print the raw JSON result")
     args = parser.parse_args()
 
-    image_path = args.image
+    if args.sample is not None:
+        if args.group is None:
+            parser.error("--sample requires --group {T10,T20,Tam}")
+        image_path = _sample_image(args.sample, args.group)
+    elif args.file is not None:
+        image_path = _dataset_image(args.file)
+    else:
+        image_path = args.image
+        if not os.path.exists(image_path):
+            sys.exit(f"Error: image not found: {image_path}")
 
-    # If --sample is passed instead of direct path, locate an image from that sample
-    if image_path is None and args.sample is not None:
-        dataset_dir = os.path.join(os.path.dirname(__file__), "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset")
-        files = [f for f in os.listdir(dataset_dir) if f"_{args.sample:03d}_" in f and f.endswith(".jpg")]
-        if not files:
-            print(f"Error: No images found for sample {args.sample}")
-            sys.exit(1)
-        image_path = os.path.join(dataset_dir, sorted(files)[0])
-        print(f"Testing sample {args.sample}: using image {image_path}")
-
-    if image_path is None:
-        # Default fallback to first sample image in dataset or test inputs
-        dataset_dir = os.path.join(os.path.dirname(__file__), "Hass Avocado Ripening Photographic Dataset", "Avocado Ripening Dataset")
-        if os.path.exists(dataset_dir):
-            files = [f for f in os.listdir(dataset_dir) if f.endswith(".jpg")]
-            if files:
-                image_path = os.path.join(dataset_dir, sorted(files)[0])
-                print(f"No image specified. Using default sample image:\n  {image_path}\n")
-        else:
-            test_dir = os.path.join(os.path.dirname(__file__), "give_as_inputs_to_test")
-            if os.path.exists(test_dir):
-                files = [f for f in os.listdir(test_dir) if f.lower().endswith((".jpg", ".jpeg", ".png"))]
-                if files:
-                    image_path = os.path.join(test_dir, sorted(files)[0])
-                    print(f"No image specified. Using default sample image:\n  {image_path}\n")
-
-    if not image_path or not os.path.exists(image_path):
-        print("Error: Please provide a valid image path via --image <path>.")
-        sys.exit(1)
-
-    res = predict(image_path, temperature_c=args.temp, humidity_pct=args.humidity)
-
+    res = predict(image_path, temperature_c=args.temp)
     if args.json:
-        print(json.dumps(res, indent=2))
-        return
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        sys.exit(1 if "error" in res else 0)
+    if "error" in res:
+        sys.exit(f"Error: {res['error']}")
 
+    for w in res["warnings"]:
+        print(f"WARNING: {w}")
     print("=" * 68)
-    print(" PRE-VISUAL FOOD QUALITY & SHELF-LIFE INFERENCE REPORT")
+    print(" AVOCADO RIPENING AND SHELF-LIFE REPORT")
     print("=" * 68)
-    print(f"Target Image:      {os.path.basename(res['image_path'])}")
-    print(f"Produce Quality:   {res['quality_grade']} (Score: {res['quality_score_pct']} / 100)")
-    print(f"Commercial Value:  {res['market_value_tier']}")
-    print(f"Ripening Stage:    Stage {res['predicted_stage']} - {res['stage_name']} ({res['confidence_pct']}% conf)")
-    print(f"Remaining Life:    {res['remaining_shelf_life_days']} DAYS (at {args.temp}°C, {args.humidity}% RH)")
-    print(f"Degradation Index: {res['internal_degradation_index_pct']}% internal cellular breakdown")
-    print(f"Surface Necrosis:  {res['surface_decay_pct']}% damaged/decaying peel")
+    print(f"Image:             {os.path.basename(res['image_path'])}")
+    print(f"Ripeness:          {res['ripeness_group_name']}")
+    print(f"Days left:         {res['days_left']} days at {res['temperature_c']} °C")
+    print(f"Sell-by window:    {res['sell_window']} - {res['action']}")
+    if res["early_warning"]:
+        print(f"Early warning:     {res['early_warning_text']}")
     print("-" * 68)
-    print(" STORAGE CONDITION & SHELF LIFE RECOMMENDATION:")
-    sa = res['storage_analysis']
-    curr = sa['current_conditions']
-    rec = sa['recommended_conditions']
-    print(f"  Current Storage:     {curr['temperature_c']}°C, {curr['humidity_pct']}% RH -> {curr['estimated_rsl_days']} Days Remaining")
-    print(f"  Recommended Storage: {rec['temperature_c']}°C, {rec['humidity_pct']}% RH -> {rec['estimated_rsl_days']} Days Remaining")
-    print(f"  Potential Benefit:   +{rec['additional_days_gained']} Additional Days of Shelf Life")
-    print(f"  Directive:           {rec['recommendation_summary']}")
-    print(f"  Humidity Note:       {rec['humidity_guideline_note']}")
+    print(f"At {res['recommended_storage_c']} °C:          {res['days_at_recommended']} days (+{res['days_gained']})")
+    print(f"Recommendation:    {res['recommendation_text']}")
     print("-" * 68)
-    print(f"Quality Summary:   {res['quality_summary']}")
-    print(f"Pre-Visual Alert:  {res['pre_visual_alert']}")
-    print(f"Visual Appearance: {res['visual_appearance']}")
-    print(f"Internal Biology:  {res['internal_biological_state']}")
-    print("-" * 68)
-    print(" DYNAMIC FEFO (FIRST-EXPIRED, FIRST-OUT) INVENTORY ROUTING:")
-    fefo = res['fefo_recommendation']
-    print(f"  Action Tier:     {fefo['tier']}")
-    print(f"  Directive:       {fefo['action']}")
-    print(f"  Dynamic Pricing: {fefo['discount_percent']}% markdown incentive")
-    print(f"  Logistics Route: {fefo['routing']}")
-    print(f"  Execution SLA:   {fefo['urgency']}")
-    print("-" * 68)
-    print(" KEY CV BIOMARKERS:")
-    for k, v in res['cv_biomarkers'].items():
-        print(f"  * {k:<30}: {v}")
+    for k, v in res["features"].items():
+        print(f"  {k:<24}: {v}")
     print("=" * 68)
 
 
