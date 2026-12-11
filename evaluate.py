@@ -30,7 +30,7 @@ from sklearn.model_selection import GroupKFold
 from config import (
     EARLY_STAGES, EOL_TOLERANCE_DAYS, GROUP_TEMP_C, JND_DELTA_E, LGBM_RSL_PARAMS,
     MODEL_PATH, N_FOLDS, REPORTS_DIR, ROBUST_BRIGHTNESS, ROBUST_COLOUR_TEMP, SIM_ARRIVALS_PER_DAY,
-    SIM_DAYS, SIM_DEMAND_PER_DAY, SIM_SEEDS, STAGE_NAMES,
+    SIM_DAYS, SIM_DEMAND_PER_DAY, SIM_SEEDS, STAGE_NAMES, STAGE_TO_GROUP,
 )
 from dataset import build_or_load_dataset, get_train_test_split, image_path_for, labelled, load_feature_refs
 from features import FEATURE_NAMES
@@ -122,6 +122,10 @@ def summarise(per_image: pd.DataFrame) -> dict:
         "n_rejected": int(per_image["error"].notna().sum()),
         "stage_accuracy": float((ans["pred_stage"] == ans["true_stage"]).mean()) if len(ans) else float("nan"),
         "stage_mae": float((ans["pred_stage"] - ans["true_stage"]).abs().mean()) if len(ans) else float("nan"),
+        "within_one_stage": float(((ans["pred_stage"] - ans["true_stage"]).abs() <= 1).mean())
+        if len(ans) else float("nan"),
+        "group_accuracy": float((ans["pred_stage"].map(STAGE_TO_GROUP) == ans["true_stage"].map(STAGE_TO_GROUP)).mean())
+        if len(ans) else float("nan"),
         "days_left_mae": float(err.abs().mean()) if len(ans) else float("nan"),
         "days_left_rmse": float(np.sqrt((err ** 2).mean())) if len(ans) else float("nan"),
         "qwk": float(cohen_kappa_score(ans["true_stage"], ans["pred_stage"].astype(int), weights="quadratic"))
@@ -197,7 +201,8 @@ def grouped_cv(df: pd.DataFrame, refs: dict) -> tuple:
         print(f"  CV fold {k + 1}/{N_FOLDS}: stage acc {folds[-1]['stage_accuracy'] * 100:.2f}%, "
               f"days MAE {folds[-1]['days_left_mae']:.2f}")
     summary = {m: _mean_std([f[m] for f in folds])
-               for m in ["stage_accuracy", "stage_mae", "qwk", "days_left_mae", "days_left_rmse"]}
+               for m in ["group_accuracy", "stage_accuracy", "within_one_stage", "stage_mae", "qwk", "days_left_mae",
+                       "days_left_rmse"]}
     summary["n_rejected_total"] = int(sum(f["n_rejected"] for f in folds))
     summary["n_images_total"] = int(sum(f["n_images"] for f in folds))
     return summary, pd.concat(oof, ignore_index=True)
@@ -410,7 +415,10 @@ def render_markdown(m: dict) -> str:
          "split and are reused in every fold; the models are retrained per fold.", "",
          f"## Grouped {N_FOLDS}-fold cross-validation (by fruit)", "",
          "| Metric | Mean ± std |", "| :--- | :--- |",
-         f"| Exact stage accuracy | {_ms(cv['stage_accuracy'], 100, '{:.1f}')} % |",
+         f"| Ripeness-group accuracy (Unripe 1 · Ripening 2–3 · Ready/past 4–5) | "
+         f"{_ms(cv['group_accuracy'], 100, '{:.1f}')} % |",
+         f"| Exact stage accuracy (5 stages) | {_ms(cv['stage_accuracy'], 100, '{:.1f}')} % |",
+         f"| Within one stage | {_ms(cv['within_one_stage'], 100, '{:.1f}')} % |",
          f"| Stage MAE | {_ms(cv['stage_mae'], 1, '{:.3f}')} |",
          f"| Quadratic weighted kappa | {_ms(cv['qwk'], 1, '{:.3f}')} |",
          f"| Days-left MAE (days) | {_ms(cv['days_left_mae'])} |",

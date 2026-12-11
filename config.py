@@ -30,13 +30,16 @@ VALIDATED_MAX_C = AMBIENT_ASSUMED_C
 HEAT_WARNING_C = 40.0
 CHILLING_WARNING_C = 10.0
 
-# Sell-by windows (business rule): one window and one action per predicted ripening stage.
+# Ripeness groups shown to the user: neighbouring stages that look alike are merged.
+# Unripe = Stage 1, Ripening = Stages 2-3, Ready/past = Stages 4-5.
+GROUP_NAMES = {1: "Unripe", 2: "Ripening", 3: "Ready/past"}
+STAGE_TO_GROUP = {1: 1, 2: 2, 3: 2, 4: 3, 5: 3}
+
+# Sell-by windows (business rule): one window and one action per ripeness group.
 SELL_WINDOWS = [
-    {"stage": 1, "window": "Firm", "action": "Normal stock, let it ripen"},
-    {"stage": 2, "window": "Softening", "action": "Sell before newer stock (FEFO priority)"},
-    {"stage": 3, "window": "Ripe", "action": "Ready to eat, sell now"},
-    {"stage": 4, "window": "Fully Ripe", "action": "Sell today or use in prepared food"},
-    {"stage": 5, "window": "Overripe", "action": "Remove from sale"},
+    {"group": 1, "window": "Unripe", "action": "Normal stock, let it ripen"},
+    {"group": 2, "window": "Ripening", "action": "Sell before newer stock (FEFO priority)"},
+    {"group": 3, "window": "Ready/past", "action": "Sell today or use in prepared food; remove if overripe"},
 ]
 EARLY_WARNING_DAYS = 3.0
 

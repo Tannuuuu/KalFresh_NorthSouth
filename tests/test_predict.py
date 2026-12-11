@@ -11,7 +11,7 @@ import config
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FINAL_KEYS = {
-    "image_path", "ripening_stage", "ripening_stage_name", "days_left", "temperature_c",
+    "image_path", "ripening_stage", "ripening_stage_name", "ripeness_group", "ripeness_group_name", "days_left", "temperature_c",
     "sell_window", "action", "early_warning", "early_warning_text", "recommended_storage_c",
     "days_at_recommended", "days_gained", "recommendation_text", "warnings", "features", "colour_only",
 }
@@ -273,7 +273,7 @@ def test_window_follows_stage(bundle):
     for temp in (10.0, 20.0, 30.0):
         for _, row in lib.iterrows():
             res = predict(image_path_for(row["File Name"]), temperature_c=temp, bundle=bundle)
-            win = sell_window(res["ripening_stage"])
+            win = sell_window(res["ripeness_group"])
             assert (res["sell_window"], res["action"]) == (win["window"], win["action"]), row["File Name"]
 
 

@@ -2,7 +2,7 @@
 app.py - Streamlit app for KalFresh.
 
 Takes an avocado photo (an upload or a held-out dataset sample) and a storage temperature,
-runs predict.predict() on it, and shows the predicted ripening stage, the days left until
+runs predict.predict() on it, and shows the predicted ripeness group, the days left until
 the end of shelf life, the sell-by window and its action, any warnings, the effect of moving
 the fruit to the recommended 10 °C, a colour-change map and a few image features.
 Uploads are decoded in memory and never written to disk.
@@ -26,7 +26,7 @@ if REPO_DIR not in sys.path:
 from features import generate_colour_change_map, FEATURE_NAMES  # noqa: E402
 from predict import load_bundle, predict  # noqa: E402
 from dataset import build_or_load_dataset, image_path_for, sample_library  # noqa: E402
-from config import COLOUR_ONLY_NOTE, ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, SELL_WINDOWS, STAGE_NAMES  # noqa: E402
+from config import COLOUR_ONLY_NOTE, ERR_IMAGE_TOO_LARGE, ERR_UPLOAD_UNREADABLE, IN_MEMORY_NOTE, GROUP_NAMES, SELL_WINDOWS, STAGE_TO_GROUP  # noqa: E402
 from safety import esc, image_too_large  # noqa: E402
 
 # =============================================================================
@@ -42,13 +42,11 @@ st.set_page_config(
 # =============================================================================
 # HELPERS
 # =============================================================================
-# Badge colours per predicted stage (display only).
-STAGE_BADGE_STYLE = {
+# Badge colours per ripeness group (display only).
+GROUP_BADGE_STYLE = {
     1: {"color": "#1B4332", "badge_bg": "#E8F0EA"},
-    2: {"color": "#2D6A4F", "badge_bg": "#E2EFE7"},
-    3: {"color": "#D97706", "badge_bg": "#FEF3C7"},
-    4: {"color": "#EA580C", "badge_bg": "#FFEDD5"},
-    5: {"color": "#DC2626", "badge_bg": "#FEE2E2"},
+    2: {"color": "#D97706", "badge_bg": "#FEF3C7"},
+    3: {"color": "#DC2626", "badge_bg": "#FEE2E2"},
 }
 
 
@@ -73,14 +71,13 @@ def load_model():
 @st.cache_data
 def load_sample_dataset():
     """Demo photos: two held-out photos per stage that the model classifies correctly."""
-    stage_names = {s: f"Stage {s} ({name})" for s, name in STAGE_NAMES.items()}
     try:
         lib = sample_library(build_or_load_dataset())
     except FileNotFoundError:
         return []
     return [
         {
-            "label": f"{stage_names[int(row['Ripening Index Classification'])]} — {row['File Name']}",
+            "label": f"{GROUP_NAMES[STAGE_TO_GROUP[int(row['Ripening Index Classification'])]]} — {row['File Name']}",
             "path": image_path_for(row['File Name']),
             "stage": int(row['Ripening Index Classification']),
             "file_name": row['File Name'],
@@ -327,7 +324,7 @@ def render_analysis_section(bundle, samples):
             Produce Freshness & Shelf-Life Assessment Studio
         </h2>
         <p style="font-size:14px; color:#4B5563; margin:0;">
-            Upload an avocado photograph or choose from our pre-validated sample library to estimate ripening stage, days of shelf life left, and the effect of cooler storage.
+            Upload an avocado photograph or choose from our pre-validated sample library to estimate ripeness group, days of shelf life left, and the effect of cooler storage.
         </p>
     </div>
     """)
@@ -447,11 +444,10 @@ def render_analysis_section(bundle, samples):
     img_b64 = image_to_base64(curr_bgr)
 
     # Always the model's prediction; a dataset label (samples only) is shown separately.
-    active_stage = res['ripening_stage']
-    stage_name = res['ripening_stage_name']
-    stage_cfg = STAGE_BADGE_STYLE[active_stage]
+    group_name = res['ripeness_group_name']
+    stage_cfg = GROUP_BADGE_STYLE[res['ripeness_group']]
     dataset_label = st.session_state.get('dataset_label')
-    label_text = f" · Dataset label: Stage {dataset_label}" if dataset_label else ""
+    label_text = f" · Dataset label: {GROUP_NAMES[STAGE_TO_GROUP[dataset_label]]}" if dataset_label else ""
     window_val = res['sell_window']
     window_pct = window_bar_pct(window_val)
     days_val = round(res['days_left'], 1)
@@ -487,7 +483,7 @@ def render_analysis_section(bundle, samples):
             <div style="flex:1; min-width:240px;">
                 <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
                     <span style="background:{stage_cfg['badge_bg']}; color:{stage_cfg['color']}; border:1px solid {stage_cfg['color']}33; font-size:12px; font-weight:700; padding:3px 12px; border-radius:9999px;">
-                        Stage {active_stage} · {stage_name}
+                        {group_name}
                     </span>
                     <span style="background:#EEF4F0; color:#1B4332; border:1px solid #D8E8DC; font-size:12px; font-weight:700; padding:3px 12px; border-radius:9999px;">
                         Sell-by: {window_val}
@@ -537,7 +533,7 @@ def render_analysis_section(bundle, samples):
                     {days_val} <span style="font-size:20px; font-weight:600; color:#4B5563;">days</span>
                 </div>
                 <div style="font-size:12px; font-weight:700; color:#1B4332; margin-bottom:4px;">
-                    Stage {active_stage} · {stage_name}
+                    {group_name}
                 </div>
                 <div style="font-size:12px; color:#4B5563;">
                     {esc(days_caption)}
@@ -622,7 +618,7 @@ def render_analysis_section(bundle, samples):
         st.dataframe(bio_df, hide_index=True, use_container_width=True)
 
     with sub_t3:
-        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Sell-by window from the predicted ripening stage: one window and one action per stage.</p>")
+        st.html("<p style='font-size:13px; color:#4B5563; margin-bottom:12px;'>Sell-by window from the predicted ripeness group: one window and one action per group.</p>")
         st.html(f"""
         <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:14px; padding:20px 24px; box-shadow:0 2px 10px rgba(0,0,0,0.02);">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
@@ -661,7 +657,7 @@ def render_home_section():
             Know Your Fruit.<br/>Reduce Food Waste.
         </h1>
         <p style="font-size:16px; line-height:1.6; color:#111827; max-width:760px; margin-bottom:24px;">
-            KalFresh estimates a Hass avocado's ripening stage from one photo, forecasts the days left until the end of its shelf life at your storage temperature, and gives a sell-by window and action for its stage.
+            KalFresh estimates a Hass avocado's ripeness group (Unripe, Ripening, Ready/past) from one photo, forecasts the days left until the end of its shelf life at your storage temperature, and gives a sell-by window and action for its group.
         </p>
 
         <!-- Metric Pillar Cards -->
@@ -677,8 +673,8 @@ def render_home_section():
                 <div style="font-size:12px; color:#111827; font-weight:600;">Colour and texture</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:14px; padding:18px 20px;">
-                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Ripening Stage</div>
-                <div style="font-size:18px; font-weight:800; color:#1B4332;">Stages 1–5</div>
+                <div style="font-size:12px; font-weight:700; color:#4B5563; margin-bottom:4px;">Ripeness Group</div>
+                <div style="font-size:18px; font-weight:800; color:#1B4332;">3 groups</div>
                 <div style="font-size:12px; color:#111827; font-weight:600;">The dataset's own scale</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:14px; padding:18px 20px;">
@@ -705,7 +701,7 @@ def render_home_section():
             <div style="font-size:20px; margin-bottom:8px;">💡</div>
             <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">Photo-Based Estimate</div>
             <p style="font-size:14px; color:#111827; line-height:1.6; margin:0;">
-                KalFresh works from a photo, so the fruit is not touched. It predicts the ripening stage and the days of shelf life left from skin colour and texture measurements.
+                KalFresh works from a photo, so the fruit is not touched. It predicts the ripeness group and the days of shelf life left from skin colour and texture measurements.
             </p>
         </div>
 
@@ -713,51 +709,39 @@ def render_home_section():
             <div style="font-size:20px; margin-bottom:8px;">📦</div>
             <div style="font-size:17px; font-weight:800; color:#1B4332; margin-bottom:8px;">Sell-by Windows</div>
             <p style="font-size:14px; color:#111827; line-height:1.6; margin:0;">
-                KalFresh gives each ripening stage its own sell-by window (Firm, Softening, Ripe, Fully Ripe, Overripe) with one action each. Days left is shown alongside, so the fruit closest to the end of its shelf life can be sold first (First-Expired, First-Out).
+                KalFresh sorts each fruit into one of three ripeness groups (Unripe, Ripening, Ready/past), each with its own sell-by window and action. Days left is shown alongside, so the fruit closest to the end of its shelf life can be sold first (First-Expired, First-Out).
             </p>
         </div>
     </div>
     """)
 
-    # --- 5 Commercial Ripening Stages Breakdown ---
+    # --- 3 Ripeness Groups Breakdown ---
     st.html(f"""
     <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:18px; padding:28px 32px; box-shadow:0 4px 16px rgba(20,54,40,0.04); margin-bottom:24px;">
         <div style="font-size:19px; font-weight:800; color:#1B4332; margin-bottom:6px;">
-            Ripening Stages
+            Ripeness Groups
         </div>
         <p style="font-size:13px; color:#4B5563; margin-bottom:18px;">
-            The five stages used by the dataset authors. Stage 4 marks the end of shelf life.
+            The dataset's five ripening stages, merged into three groups that look clearly different.
         </p>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:14px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px;">
             <div style="background:#FAF9F5; border-left:4px solid #1B4332; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#1B4332; text-transform:uppercase;">Stage 1</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{STAGE_NAMES[1]}</div>
-                <div style="font-size:12px; color:#4B5563;">Earliest stage in the dataset.</div>
-            </div>
-
-            <div style="background:#FAF9F5; border-left:4px solid #2D6A4F; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#2D6A4F; text-transform:uppercase;">Stage 2</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{STAGE_NAMES[2]}</div>
-                <div style="font-size:12px; color:#4B5563;">Skin colour starts to change.</div>
+                <div style="font-size:11px; font-weight:700; color:#1B4332; text-transform:uppercase;">Group 1</div>
+                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{GROUP_NAMES[1]}</div>
+                <div style="font-size:12px; color:#4B5563;">Stage 1 in the dataset. Firm and green; let it ripen.</div>
             </div>
 
             <div style="background:#FAF9F5; border-left:4px solid #D97706; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#D97706; text-transform:uppercase;">Stage 3</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{STAGE_NAMES[3]}</div>
-                <div style="font-size:12px; color:#4B5563;">First ripe stage.</div>
-            </div>
-
-            <div style="background:#FAF9F5; border-left:4px solid #EA580C; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#EA580C; text-transform:uppercase;">Stage 4</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{STAGE_NAMES[4]}</div>
-                <div style="font-size:12px; color:#4B5563;">Second ripe stage; end of shelf life.</div>
+                <div style="font-size:11px; font-weight:700; color:#D97706; text-transform:uppercase;">Group 2</div>
+                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{GROUP_NAMES[2]}</div>
+                <div style="font-size:12px; color:#4B5563;">Stages 2–3 in the dataset. Colour is changing; sell before newer stock.</div>
             </div>
 
             <div style="background:#FAF9F5; border-left:4px solid #DC2626; border-radius:8px; padding:14px 16px;">
-                <div style="font-size:11px; font-weight:700; color:#DC2626; text-transform:uppercase;">Stage 5</div>
-                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{STAGE_NAMES[5]}</div>
-                <div style="font-size:12px; color:#4B5563;">Beyond prime.</div>
+                <div style="font-size:11px; font-weight:700; color:#DC2626; text-transform:uppercase;">Group 3</div>
+                <div style="font-size:15px; font-weight:800; color:#111827; margin:2px 0;">{GROUP_NAMES[3]}</div>
+                <div style="font-size:12px; color:#4B5563;">Stages 4–5 in the dataset. End of shelf life; sell today, use in prepared food, or remove.</div>
             </div>
         </div>
     </div>
@@ -787,7 +771,7 @@ def render_about_section():
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; margin-bottom:20px;">
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:10px; padding:14px 16px;">
                 <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Ripening Stage Classifier</div>
-                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Predicts the ripening stage (1–5) from image features.</div>
+                <div style="font-size:12px; color:#4B5563; line-height:1.5;">Predicts the ripening stage (1–5) from image features; stages are shown as 3 ripeness groups.</div>
             </div>
             <div style="background:#FAF9F5; border:1px solid #E8EBE4; border-radius:10px; padding:14px 16px;">
                 <div style="font-weight:800; color:#1B4332; font-size:14px; margin-bottom:4px;">Shelf-Life Regressor</div>
