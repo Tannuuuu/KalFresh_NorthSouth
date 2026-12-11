@@ -107,7 +107,7 @@ No other temperature warnings are shown.
 All numbers below are copied from `reports/metrics.md` by `scripts/sync_readme_metrics.py`. Do not edit them by hand.
 
 <!-- METRICS:START -->
-All numbers below were produced by `python evaluate.py` (bundle trained 2026-12-10T19:45:36+00:00, Q10 = 2.080). Photo-level results go through `predict()`; photos it refuses are counted and left out of the error metrics.
+All numbers below were produced by `python evaluate.py` (bundle trained 2026-12-11T13:43:48+00:00, Q10 = 2.080). Photo-level results go through `predict()`; photos it refuses are counted and left out of the error metrics.
 
 Colour references (background colour, Stage 1 CIELAB mean, ΔE scale) come from the main training split and are reused in every fold; the models are retrained per fold.
 
@@ -116,20 +116,20 @@ Colour references (background colour, Stage 1 CIELAB mean, ΔE scale) come from 
 | Metric | Mean ± std |
 | :--- | :--- |
 | Exact stage accuracy | 65.6 ± 2.1 % |
-| Stage MAE | 0.358 ± 0.024 |
+| Stage MAE | 0.358 ± 0.025 |
 | Quadratic weighted kappa | 0.904 ± 0.009 |
 | Days-left MAE (days) | 0.95 ± 0.03 |
-| Days-left RMSE (days) | 1.43 ± 0.06 |
+| Days-left RMSE (days) | 1.43 ± 0.05 |
 
-Photos refused by `predict()` across folds: 287 of 14140.
+Photos refused by `predict()` across folds: 57 of 14140.
 
 ### Leave one storage group out
 
 | Held-out group | Days-left MAE (days) | Stage accuracy |
 | :--- | :--- | :--- |
-| T10 (10 °C) | 3.09 | 54.2 % |
-| T20 (20 °C) | 0.71 | 63.4 % |
-| Tam (23 °C) | 0.53 | 61.9 % |
+| T10 (10 °C) | 3.13 | 54.3 % |
+| T20 (20 °C) | 0.70 | 63.4 % |
+| Tam (23 °C) | 0.53 | 62.1 % |
 
 ### Baselines (same folds, same target)
 
@@ -137,9 +137,9 @@ Photos refused by `predict()` across folds: 287 of 14140.
 | :--- | :--- | :--- |
 | KalFresh | 0.95 | 1.44 |
 | date_only | 0.90 | 1.51 |
-| hue_only | 1.10 | 1.68 |
+| hue_only | 1.10 | 1.69 |
 
-Date-only uses the day of the experiment and the storage temperature (no photo). Hue-only uses the circular mean hue and the storage temperature. 13853 photos.
+Date-only uses the day of the experiment and the storage temperature (no photo). Hue-only uses the circular mean hue and the storage temperature. 14083 photos.
 
 **KalFresh does not beat the date-only baseline on days-left MAE.**
 
@@ -147,13 +147,13 @@ Date-only uses the day of the experiment and the storage temperature (no photo).
 
 | Unit | Stage accuracy | Days-left MAE | n |
 | :--- | :--- | :--- | :--- |
-| Photo | 65.6 % | 0.95 | 13853 |
-| Fruit-day | 64.0 % | 0.91 | 7042 |
+| Photo | 65.6 % | 0.95 | 14083 |
+| Fruit-day | 64.0 % | 0.91 | 7059 |
 
 ### Stage 1–2 photos (fruit that still look unripe)
 
-- Days-left MAE: 1.44 days (5195 photos)
-- Fruit whose end-of-life day is predicted within ±2 days: 85.0 % of 426 fruit
+- Days-left MAE: 1.44 days (5269 photos)
+- Fruit whose end-of-life day is predicted within ±2 days: 84.7 % of 426 fruit
 
 ### FEFO vs FIFO simulation (held-out fruit)
 
@@ -174,11 +174,11 @@ Relative waste reduction: 39.9 %.
 
 | Condition | Stage acc. (norm.) | Days MAE (norm.) | Stage acc. (no norm.) | Days MAE (no norm.) | Refused (norm. / no norm.) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| none_1 | 66.5 % | 0.95 | 65.5 % | 0.93 | 53 / 87 |
-| brightness_0.8 | 66.8 % | 0.95 | 62.5 % | 1.55 | 48 / 979 |
-| brightness_1.2 | 59.6 % | 1.08 | 54.8 % | 1.20 | 151 / 309 |
-| colour_temperature_0.9 | 66.3 % | 0.98 | 38.9 % | 1.91 | 49 / 333 |
-| colour_temperature_1.1 | 66.2 % | 0.93 | 40.8 % | 1.71 | 53 / 569 |
+| none_1 | 66.6 % | 0.94 | 65.9 % | 0.93 | 2 / 11 |
+| brightness_0.8 | 67.0 % | 0.94 | 61.6 % | 1.28 | 2 / 0 |
+| brightness_1.2 | 60.7 % | 1.07 | 55.6 % | 1.20 | 35 / 220 |
+| colour_temperature_0.9 | 66.4 % | 0.97 | 39.4 % | 1.85 | 3 / 48 |
+| colour_temperature_1.1 | 66.5 % | 0.92 | 48.8 % | 1.68 | 2 / 5 |
 
 Brightness factors scale all channels; colour-temperature factors scale blue by the factor and red by its mirror (e.g. 1.1 → blue × 1.1, red × 0.9).
 <!-- METRICS:END -->
