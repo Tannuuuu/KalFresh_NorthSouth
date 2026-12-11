@@ -74,12 +74,15 @@ From 343 training fruit, **Q10 = 2.080**. Because the Tam temperature is assumed
 
 ### Sell-by windows
 
-| Days left | Window | Action |
+The window and action follow the predicted ripening stage, one per stage. Days left is shown alongside and is what the FEFO simulation sorts by.
+
+| Stage | Window | Action |
 | :--- | :--- | :--- |
-| more than 7 | Long | Normal stock |
-| 3 to 7 | Medium | Sell before newer stock (FEFO priority) |
-| 1 to under 3 | Short | Sell now or use in prepared food |
-| under 1 | Expired | Remove from sale |
+| 1 Underripe | Firm | Normal stock, let it ripen |
+| 2 Breaking | Softening | Sell before newer stock (FEFO priority) |
+| 3 Ripe (first stage) | Ripe | Ready to eat, sell now |
+| 4 Ripe (second stage) | Fully Ripe | Sell today or use in prepared food |
+| 5 Overripe | Overripe | Remove from sale |
 
 **Early warning.** If the fruit still looks unripe (Stage 1 or 2) but has 3 days or fewer left, the result flags it: "Looks unripe, but forecast to reach end of shelf life within N days."
 
@@ -218,7 +221,7 @@ Real output of the first command:
   "ripening_stage_name": "Breaking",
   "days_left": 3.3,
   "temperature_c": 23.0,
-  "sell_window": "Medium",
+  "sell_window": "Softening",
   "action": "Sell before newer stock (FEFO priority)",
   "early_warning": false,
   "early_warning_text": "Looks unripe, but forecast to reach end of shelf life within 3.3 days.",

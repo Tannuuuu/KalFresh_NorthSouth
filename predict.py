@@ -89,18 +89,17 @@ def load_bundle(path: str = MODEL_PATH) -> dict:
     return _BUNDLE_CACHE[path]
 
 
-def sell_window(days_left: float) -> dict:
-    """Map days left to the sell-by window and its action from config.SELL_WINDOWS."""
+def sell_window(stage: int) -> dict:
+    """Sell-by window and action for a predicted ripening stage (config.SELL_WINDOWS)."""
     for w in SELL_WINDOWS:
-        above = days_left >= w["min_days"] if w["inclusive"] else days_left > w["min_days"]
-        if above:
+        if w["stage"] == stage:
             return {"window": w["window"], "action": w["action"]}
-    raise ValueError(f"No sell window for days_left={days_left}")
+    raise ValueError(f"No sell window for stage={stage}")
 
 
-def get_fefo_action(days_left: float) -> dict:
-    """FEFO action for a fruit: depends only on its sell-by window."""
-    return sell_window(days_left)
+def get_fefo_action(stage: int) -> dict:
+    """FEFO action for a fruit: depends only on its predicted ripening stage."""
+    return sell_window(stage)
 
 
 def early_warning(stage: int, days_left: float) -> tuple:
@@ -179,7 +178,7 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
         rec_temp, days_rec, gain = float(temperature_c), days_out, 0.0
         rec_text = RECOMMEND_ALREADY_COLD
 
-    window = sell_window(days_out)
+    window = sell_window(stage)
     warn_flag, warn_text = early_warning(stage, days_out)
     return {
         "image_path": image_input if isinstance(image_input, str) else "uploaded_image",

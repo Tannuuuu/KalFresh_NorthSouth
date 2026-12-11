@@ -264,6 +264,20 @@ def test_sample_library_predictions_match_labels(bundle):
 
 
 @pytest.mark.dataset
+def test_window_follows_stage(bundle):
+    """Every stage gives exactly one window, whatever the days left."""
+    from dataset import build_or_load_dataset, image_path_for, sample_library
+    from predict import predict, sell_window
+
+    lib = sample_library(build_or_load_dataset())
+    for temp in (10.0, 20.0, 30.0):
+        for _, row in lib.iterrows():
+            res = predict(image_path_for(row["File Name"]), temperature_c=temp, bundle=bundle)
+            win = sell_window(res["ripening_stage"])
+            assert (res["sell_window"], res["action"]) == (win["window"], win["action"]), row["File Name"]
+
+
+@pytest.mark.dataset
 @pytest.mark.parametrize("name", ["avo_1.png", "avo_4.png", "avo_5.jpg"])
 def test_clean_whole_fruit_photos_get_forecast(bundle, name):
     """Whole avocados slightly greener/darker than any training fruit are answered by the colour-only model."""

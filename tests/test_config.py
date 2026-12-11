@@ -32,10 +32,11 @@ def test_constants_match_spec():
 
 
 def test_sell_windows_match_spec():
-    windows = [(w["window"], w["action"]) for w in config.SELL_WINDOWS]
+    windows = [(w["stage"], w["window"], w["action"]) for w in config.SELL_WINDOWS]
     assert windows == [
-        ("Long", "Normal stock"),
-        ("Medium", "Sell before newer stock (FEFO priority)"),
-        ("Short", "Sell now or use in prepared food"),
-        ("Expired", "Remove from sale"),
+        (1, "Firm", "Normal stock, let it ripen"),
+        (2, "Softening", "Sell before newer stock (FEFO priority)"),
+        (3, "Ripe", "Ready to eat, sell now"),
+        (4, "Fully Ripe", "Sell today or use in prepared food"),
+        (5, "Overripe", "Remove from sale"),
     ]

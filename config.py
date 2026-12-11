@@ -30,13 +30,13 @@ VALIDATED_MAX_C = AMBIENT_ASSUMED_C
 HEAT_WARNING_C = 40.0
 CHILLING_WARNING_C = 10.0
 
-# Sell-by windows (business rule). Checked in order; first match wins.
-# Long: days > 7 · Medium: 3 <= days <= 7 · Short: 1 <= days < 3 · Expired: days < 1
+# Sell-by windows (business rule): one window and one action per predicted ripening stage.
 SELL_WINDOWS = [
-    {"window": "Long", "min_days": 7.0, "inclusive": False, "action": "Normal stock"},
-    {"window": "Medium", "min_days": 3.0, "inclusive": True, "action": "Sell before newer stock (FEFO priority)"},
-    {"window": "Short", "min_days": 1.0, "inclusive": True, "action": "Sell now or use in prepared food"},
-    {"window": "Expired", "min_days": float("-inf"), "inclusive": True, "action": "Remove from sale"},
+    {"stage": 1, "window": "Firm", "action": "Normal stock, let it ripen"},
+    {"stage": 2, "window": "Softening", "action": "Sell before newer stock (FEFO priority)"},
+    {"stage": 3, "window": "Ripe", "action": "Ready to eat, sell now"},
+    {"stage": 4, "window": "Fully Ripe", "action": "Sell today or use in prepared food"},
+    {"stage": 5, "window": "Overripe", "action": "Remove from sale"},
 ]
 EARLY_WARNING_DAYS = 3.0
 
