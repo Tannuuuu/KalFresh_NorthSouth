@@ -97,3 +97,23 @@ def test_reports_utf8(tmp_path):
     text = (tmp_path / "metrics.md").read_text(encoding="utf-8")
     assert "°C" in text and "–" in text
     assert "°C" in (tmp_path / "metrics.json").read_text(encoding="utf-8")
+
+
+def test_summarise_reports_group_accuracy():
+    import numpy as np
+    import pandas as pd
+
+    from evaluate import summarise
+
+    per = pd.DataFrame({
+        "true_stage": [1, 2, 3, 4, 5, 2],
+        "pred_stage": [1, 3, 2, 5, 4, 1],
+        "true_days": [6.0, 4.0, 2.0, 0.0, 0.0, 4.0],
+        "pred_days": [6.0, 4.0, 2.0, 0.0, 0.0, 4.0],
+        "error": [None] * 6,
+    })
+    s = summarise(per)
+    # groups: 1 | 2-3 | 4-5 -> only the last row (2 predicted as 1) is in the wrong group
+    assert s["group_accuracy"] == 5 / 6
+    assert s["stage_accuracy"] == 1 / 6
+    assert np.isclose(s["within_one_stage"], 1.0)  # every row is at most one stage off

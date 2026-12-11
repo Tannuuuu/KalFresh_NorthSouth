@@ -2,7 +2,7 @@
 
 KalFresh takes one photo of a Hass avocado and a storage temperature. It estimates:
 
-- the **ripening stage** (1–5, the dataset's scale),
+- the **ripeness group**: Unripe (Stage 1), Ripening (Stages 2–3) or Ready/past (Stages 4–5), from a model trained on the dataset's 5-stage scale,
 - the **days left** until the end of shelf life at that temperature,
 - the **sell-by window** and what to do with the fruit (FEFO: first expired, first out),
 - how many days moving the fruit to **10 °C** would add.
@@ -74,15 +74,13 @@ From 343 training fruit, **Q10 = 2.080**. Because the Tam temperature is assumed
 
 ### Sell-by windows
 
-The window and action follow the predicted ripening stage, one per stage. Days left is shown alongside and is what the FEFO simulation sorts by.
+The model predicts the dataset's 5 stages; the app shows them as 3 ripeness groups, because neighbouring stages look alike in photos (most stage errors are one stage off). The window and action follow the group. Days left is shown alongside and is what the FEFO simulation sorts by.
 
-| Stage | Window | Action |
+| Stages | Group / window | Action |
 | :--- | :--- | :--- |
-| 1 Underripe | Firm | Normal stock, let it ripen |
-| 2 Breaking | Softening | Sell before newer stock (FEFO priority) |
-| 3 Ripe (first stage) | Ripe | Ready to eat, sell now |
-| 4 Ripe (second stage) | Fully Ripe | Sell today or use in prepared food |
-| 5 Overripe | Overripe | Remove from sale |
+| 1 | Unripe | Normal stock, let it ripen |
+| 2–3 | Ripening | Sell before newer stock (FEFO priority) |
+| 4–5 | Ready/past | Sell today or use in prepared food; remove if overripe |
 
 **Early warning.** If the fruit still looks unripe (Stage 1 or 2) but has 3 days or fewer left, the result flags it: "Looks unripe, but forecast to reach end of shelf life within N days."
 
@@ -118,7 +116,9 @@ Colour references (background colour, Stage 1 CIELAB mean, ΔE scale) come from 
 
 | Metric | Mean ± std |
 | :--- | :--- |
-| Exact stage accuracy | 65.6 ± 2.1 % |
+| Ripeness-group accuracy (Unripe 1 · Ripening 2–3 · Ready/past 4–5) | 84.4 ± 1.2 % |
+| Exact stage accuracy (5 stages) | 65.6 ± 2.1 % |
+| Within one stage | 98.6 ± 0.6 % |
 | Stage MAE | 0.358 ± 0.025 |
 | Quadratic weighted kappa | 0.904 ± 0.009 |
 | Days-left MAE (days) | 0.95 ± 0.03 |
@@ -219,9 +219,11 @@ Real output of the first command:
   "image_path": "give_as_inputs_to_test/avo_2.jpeg",
   "ripening_stage": 2,
   "ripening_stage_name": "Breaking",
+  "ripeness_group": 2,
+  "ripeness_group_name": "Ripening",
   "days_left": 3.3,
   "temperature_c": 23.0,
-  "sell_window": "Softening",
+  "sell_window": "Ripening",
   "action": "Sell before newer stock (FEFO priority)",
   "early_warning": false,
   "early_warning_text": "Looks unripe, but forecast to reach end of shelf life within 3.3 days.",

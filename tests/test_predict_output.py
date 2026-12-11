@@ -57,18 +57,20 @@ def test_early_warning_helper():
     assert early_warning(2, 2.04)[1] == "Looks unripe, but forecast to reach end of shelf life within 2.0 days."
 
 
-def test_sell_window_per_stage():
-    from predict import get_fefo_action, sell_window
+def test_sell_window_per_group():
+    from predict import get_fefo_action, ripeness_group, sell_window
 
-    cases = {1: "Firm", 2: "Softening", 3: "Ripe", 4: "Fully Ripe", 5: "Overripe"}
-    for stage, window in cases.items():
-        assert sell_window(stage)["window"] == window, stage
-    assert sell_window(4)["action"] == "Sell today or use in prepared food"
-    assert sell_window(5)["action"] == "Remove from sale"
-    for bad in (0, 6):
+    assert [ripeness_group(s) for s in (1, 2, 3, 4, 5)] == [1, 2, 2, 3, 3]
+    cases = {1: "Unripe", 2: "Ripening", 3: "Ready/past"}
+    for group, window in cases.items():
+        assert sell_window(group)["window"] == window, group
+    assert sell_window(3)["action"] == "Sell today or use in prepared food; remove if overripe"
+    for bad in (0, 4):
         with pytest.raises(ValueError):
             sell_window(bad)
-    assert get_fefo_action(3) == sell_window(3)
+    with pytest.raises(ValueError):
+        ripeness_group(6)
+    assert get_fefo_action(2) == sell_window(2)
 
 
 @pytest.mark.dataset
@@ -77,7 +79,10 @@ def test_output_has_stage_and_window(result):
     from config import STAGE_NAMES
 
     assert result["ripening_stage_name"] == STAGE_NAMES[result["ripening_stage"]]
-    assert result["sell_window"] in {"Firm", "Softening", "Ripe", "Fully Ripe", "Overripe"}
+    from config import GROUP_NAMES, STAGE_TO_GROUP
+    assert result["ripeness_group"] == STAGE_TO_GROUP[result["ripening_stage"]]
+    assert result["ripeness_group_name"] == GROUP_NAMES[result["ripeness_group"]]
+    assert result["sell_window"] in {"Unripe", "Ripening", "Ready/past"}
     assert isinstance(result["action"], str)
     for gone in ("quality_grade", "quality_tier_code", "quality_summary", "market_value_tier"):
         assert gone not in result

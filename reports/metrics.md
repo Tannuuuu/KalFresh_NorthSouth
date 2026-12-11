@@ -8,7 +8,9 @@ Colour references (background colour, Stage 1 CIELAB mean, ΔE scale) come from 
 
 | Metric | Mean ± std |
 | :--- | :--- |
-| Exact stage accuracy | 65.6 ± 2.1 % |
+| Ripeness-group accuracy (Unripe 1 · Ripening 2–3 · Ready/past 4–5) | 84.4 ± 1.2 % |
+| Exact stage accuracy (5 stages) | 65.6 ± 2.1 % |
+| Within one stage | 98.6 ± 0.6 % |
 | Stage MAE | 0.358 ± 0.025 |
 | Quadratic weighted kappa | 0.904 ± 0.009 |
 | Days-left MAE (days) | 0.95 ± 0.03 |

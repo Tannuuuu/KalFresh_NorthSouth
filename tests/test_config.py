@@ -32,11 +32,14 @@ def test_constants_match_spec():
 
 
 def test_sell_windows_match_spec():
-    windows = [(w["stage"], w["window"], w["action"]) for w in config.SELL_WINDOWS]
+    windows = [(w["group"], w["window"], w["action"]) for w in config.SELL_WINDOWS]
     assert windows == [
-        (1, "Firm", "Normal stock, let it ripen"),
-        (2, "Softening", "Sell before newer stock (FEFO priority)"),
-        (3, "Ripe", "Ready to eat, sell now"),
-        (4, "Fully Ripe", "Sell today or use in prepared food"),
-        (5, "Overripe", "Remove from sale"),
+        (1, "Unripe", "Normal stock, let it ripen"),
+        (2, "Ripening", "Sell before newer stock (FEFO priority)"),
+        (3, "Ready/past", "Sell today or use in prepared food; remove if overripe"),
     ]
+
+
+def test_ripeness_groups():
+    assert config.GROUP_NAMES == {1: "Unripe", 2: "Ripening", 3: "Ready/past"}
+    assert config.STAGE_TO_GROUP == {1: 1, 2: 2, 3: 2, 4: 3, 5: 3}

@@ -2,7 +2,7 @@
 predict.py - Run the trained models on one avocado photo.
 
 predict(image, temperature_c, bundle) takes a file path or BGR/BGRA/grey array and a
-storage temperature (°C) and returns the predicted ripening stage, the days left until
+storage temperature (°C) and returns the predicted ripeness group (Unripe, Ripening, Ready/past; from the 5-stage model), the days left until
 the end of shelf life at that temperature, the sell-by window and its action, a storage
 recommendation, warnings and a few image features - or {"error": "<message>"}.
 
@@ -23,7 +23,7 @@ import pandas as pd
 from config import (
     CHILLING_WARNING_C, COLOUR_FEATURES, COLOUR_RANGE_MARGIN, ERR_PALE, FLESH_MAX_FRAC, DEFAULT_TEMPERATURE_C, EARLY_WARNING_DAYS, ERR_NO_FRUIT, ERR_OOD, ERR_TEMP_RANGE,
     GROUP_TEMP_C, HEAT_WARNING_C, MODEL_PATH, OOD_MAX_FEATURES_OUT, RECOMMEND_ALREADY_COLD, RECOMMEND_MOVE,
-    RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, T_REF_C, TEMP_MAX_C, TEMP_MIN_C,
+    GROUP_NAMES, RECOMMENDED_STORAGE_C, SELL_WINDOWS, STAGE_NAMES, STAGE_TO_GROUP, T_REF_C, TEMP_MAX_C, TEMP_MIN_C,
     WARN_CHILL, WARN_HEAT,
 )
 from features import FEATURE_NAMES, extract_features
@@ -89,17 +89,24 @@ def load_bundle(path: str = MODEL_PATH) -> dict:
     return _BUNDLE_CACHE[path]
 
 
-def sell_window(stage: int) -> dict:
-    """Sell-by window and action for a predicted ripening stage (config.SELL_WINDOWS)."""
+def ripeness_group(stage: int) -> int:
+    """Ripeness group (1 Unripe, 2 Ripening, 3 Ready/past) for a predicted stage."""
+    if stage not in STAGE_TO_GROUP:
+        raise ValueError(f"No ripeness group for stage={stage}")
+    return STAGE_TO_GROUP[stage]
+
+
+def sell_window(group: int) -> dict:
+    """Sell-by window and action for a ripeness group (config.SELL_WINDOWS)."""
     for w in SELL_WINDOWS:
-        if w["stage"] == stage:
+        if w["group"] == group:
             return {"window": w["window"], "action": w["action"]}
-    raise ValueError(f"No sell window for stage={stage}")
+    raise ValueError(f"No sell window for group={group}")
 
 
-def get_fefo_action(stage: int) -> dict:
-    """FEFO action for a fruit: depends only on its predicted ripening stage."""
-    return sell_window(stage)
+def get_fefo_action(group: int) -> dict:
+    """FEFO action for a fruit: depends only on its ripeness group."""
+    return sell_window(group)
 
 
 def early_warning(stage: int, days_left: float) -> tuple:
@@ -178,12 +185,15 @@ def predict(image_input, temperature_c: float = DEFAULT_TEMPERATURE_C, bundle: d
         rec_temp, days_rec, gain = float(temperature_c), days_out, 0.0
         rec_text = RECOMMEND_ALREADY_COLD
 
-    window = sell_window(stage)
+    group = ripeness_group(stage)
+    window = sell_window(group)
     warn_flag, warn_text = early_warning(stage, days_out)
     return {
         "image_path": image_input if isinstance(image_input, str) else "uploaded_image",
         "ripening_stage": stage,
         "ripening_stage_name": STAGE_NAMES[stage],
+        "ripeness_group": group,
+        "ripeness_group_name": GROUP_NAMES[group],
         "days_left": days_out,
         "temperature_c": round(temperature_c, 1),
         "sell_window": window["window"],
@@ -254,7 +264,7 @@ def main():
     print(" AVOCADO RIPENING AND SHELF-LIFE REPORT")
     print("=" * 68)
     print(f"Image:             {os.path.basename(res['image_path'])}")
-    print(f"Ripening stage:    Stage {res['ripening_stage']} - {res['ripening_stage_name']}")
+    print(f"Ripeness:          {res['ripeness_group_name']}")
     print(f"Days left:         {res['days_left']} days at {res['temperature_c']} °C")
     print(f"Sell-by window:    {res['sell_window']} - {res['action']}")
     if res["early_warning"]:

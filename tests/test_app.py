@@ -21,10 +21,10 @@ def test_app_renders_sample():
 def test_home_stage_cards_show_full_names():
     from streamlit.testing.v1 import AppTest
 
-    from config import STAGE_NAMES
+    from config import GROUP_NAMES
 
     at = AppTest.from_file(APP, default_timeout=180).run()
     html = " ".join(el.proto.body for el in at.get("html"))
-    assert "{STAGE_NAMES" not in html
-    for name in STAGE_NAMES.values():
+    assert "{GROUP_NAMES" not in html
+    for name in GROUP_NAMES.values():
         assert name in html
