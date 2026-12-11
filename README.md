@@ -219,8 +219,8 @@ Real output of the first command:
   "early_warning_text": "Looks unripe, but forecast to reach end of shelf life within 3.3 days.",
   "recommended_storage_c": 10.0,
   "days_at_recommended": 8.7,
-  "days_gained": 5.3,
-  "recommendation_text": "Moving the fruit from 23.0 °C to the recommended 10.0 °C is estimated to add 5.3 days of shelf life.",
+  "days_gained": 5.4,
+  "recommendation_text": "Moving the fruit from 23.0 °C to the recommended 10.0 °C is estimated to add 5.4 days of shelf life.",
   "warnings": [],
   "features": {
     "lightness_L": 41.303,
