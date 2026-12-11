@@ -1,5 +1,9 @@
 # KalFresh
 
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kalfresh-northsouthgit.streamlit.app/)
+
+**Live app:** [https://kalfresh-northsouthgit.streamlit.app/](https://kalfresh-northsouthgit.streamlit.app/)
+
 KalFresh takes one photo of a Hass avocado and a storage temperature. It estimates:
 
 - the **ripeness group**: Unripe (Stage 1), Ripening (Stages 2–3) or Ready/past (Stages 4–5), from a model trained on the dataset's 5-stage scale,
@@ -201,6 +205,8 @@ pip install -r requirements.txt
 ```bash
 streamlit run app.py
 ```
+
+Then open http://localhost:8501, or use the live app at https://kalfresh-northsouthgit.streamlit.app/.
 
 ### Command line
 
