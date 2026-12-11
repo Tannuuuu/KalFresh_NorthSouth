@@ -1,8 +1,30 @@
-# KalFresh
+<div align="center">
 
-[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://kalfresh-northsouthgit.streamlit.app/)
+# 🥑 KalFresh
 
-**Live app:** [https://kalfresh-northsouthgit.streamlit.app/](https://kalfresh-northsouthgit.streamlit.app/)
+**One photo of an avocado → its ripeness, the days of shelf life it has left, and what to do with it today.**
+
+<a href="https://kalfresh-northsouthgit.streamlit.app/"><img src="https://static.streamlit.io/badges/streamlit_badge_black_white.svg" alt="Open the live app" height="34"></a>
+
+### 🚀 Live app: [kalfresh-northsouthgit.streamlit.app](https://kalfresh-northsouthgit.streamlit.app/)
+
+[![Live app](https://img.shields.io/badge/Live%20app-Streamlit%20Cloud-FF4B4B?logo=streamlit&logoColor=white)](https://kalfresh-northsouthgit.streamlit.app/)
+[![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.68-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
+[![LightGBM](https://img.shields.io/badge/LightGBM-4.7-2E7D32)](https://lightgbm.readthedocs.io/)
+[![OpenCV](https://img.shields.io/badge/OpenCV-5.1-5C3EE8?logo=opencv&logoColor=white)](https://opencv.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+[![Dataset](https://img.shields.io/badge/Dataset-14%2C710%20photos%20%C2%B7%20478%20Hass%20avocados-success)](https://doi.org/10.17632/3xd9n945v8)
+[![Ripeness group](https://img.shields.io/badge/Ripeness%20group%20accuracy-84.4%25-brightgreen)](#-results)
+[![Days left](https://img.shields.io/badge/Days--left%20error-0.95%20days-blue)](#-results)
+[![Validation](https://img.shields.io/badge/Validation-5--fold%20CV%20grouped%20by%20fruit-informational)](#-results)
+
+**IIT Bombay AI Hackathon · Team North-South**
+
+</div>
+
+---
 
 KalFresh takes one photo of a Hass avocado and a storage temperature. It estimates:
 
@@ -13,7 +35,7 @@ KalFresh takes one photo of a Hass avocado and a storage temperature. It estimat
 
 It was built for the IIT Bombay Computer Vision AI Hackathon. It is a decision aid trained on one public photo dataset, not a replacement for checking the fruit.
 
-## What it does not do
+## 🚫 What it does not do
 
 - It does not measure firmness, dry matter, internal defects or anything inside the fruit. It only sees the skin colour and texture in the photo.
 - It does not use any sensor input other than the temperature you enter.
@@ -21,7 +43,7 @@ It was built for the IIT Bombay Computer Vision AI Hackathon. It is a decision a
 - It was trained on Hass avocados photographed on a plain background at 10, 20 and about 23 °C. Other varieties, other fruit, busy backgrounds or other lighting may give wrong answers. Photos that look unlike the training photos are answered from skin colour only, and cut or very pale fruit is refused (see *Input checks*).
 - Below 10 °C or above 40 °C the result carries a short warning.
 
-## Dataset
+## 📦 Dataset
 
 Xavier et al., *Hass Avocado Ripening Photographic Dataset*, Mendeley Data, DOI [10.17632/3xd9n945v8](https://doi.org/10.17632/3xd9n945v8).
 
@@ -37,7 +59,7 @@ The repository contains a copy in `Hass Avocado Ripening Photographic Dataset/`:
 
 The dataset is third-party. Check its licence before redistributing the photos.
 
-## How it works
+## ⚙️ How it works
 
 1. **Finding the fruit.** The fruit is separated from the background, cropped with padding, padded to a square and resized to 192 × 192 pixels. If no fruit is found, or the fruit fills more than 90 % of the frame, the result is `"Fruit not found in image"`.
 2. **Colour normalisation.** If the background is neutral and bright enough, each colour channel is scaled so the background matches the average training background. If it is not, a warning says colour-based results may be less reliable.
@@ -74,7 +96,7 @@ From 343 training fruit, **Q10 = 2.080**. Because the Tam temperature is assumed
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Q10 | 2.306 | 2.191 | 2.080 | 1.978 | 1.885 |
 
-## Output
+## 📤 Output
 
 ### Sell-by windows
 
@@ -107,7 +129,7 @@ No other temperature warnings are shown.
 - In the app, uploads over 10 MB or 25 megapixels are refused. Uploaded images are analysed in memory and not saved.
 - The model file is checked against `models/model_bundle.sha256` before loading. If the hash does not match, the model is not loaded.
 
-## Results
+## 📊 Results
 
 All numbers below are copied from `reports/metrics.md` by `scripts/sync_readme_metrics.py`. Do not edit them by hand.
 
@@ -190,7 +212,7 @@ Relative waste reduction: 39.9 %.
 Brightness factors scale all channels; colour-temperature factors scale blue by the factor and red by its mirror (e.g. 1.1 → blue × 1.1, red × 0.9).
 <!-- METRICS:END -->
 
-## Usage
+## 🚀 Usage
 
 Requires Python 3.11 (tested with 3.11.16).
 
@@ -282,7 +304,7 @@ From `requirements.txt`:
 
 Development tools (in `requirements-dev.txt`): pytest 9.2.0, pip-audit 2.9.0, ruff 0.14.0.
 
-## Repository layout
+## 🗂️ Repository layout
 
 | Path | What it is |
 | :--- | :--- |
@@ -299,6 +321,6 @@ Development tools (in `requirements-dev.txt`): pytest 9.2.0, pip-audit 2.9.0, ru
 | `reports/` | Metrics, per-phase check outputs, audit output |
 | `tests/` | pytest suite |
 
-## Licence
+## 📄 Licence
 
 The code is under the MIT licence (`LICENSE`). The dataset is third-party; see *Dataset*.
