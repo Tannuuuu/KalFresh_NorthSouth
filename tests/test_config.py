@@ -17,7 +17,7 @@ def test_constants_match_spec():
     assert (config.TEMP_MIN_C, config.TEMP_MAX_C) == (0.0, 50.0)
     assert (config.VALIDATED_MIN_C, config.VALIDATED_MAX_C) == (10.0, 23.0)
     assert config.HEAT_WARNING_C == 40.0
-    assert config.CHILLING_WARNING_C == 5.0
+    assert config.CHILLING_WARNING_C == 10.0
     assert config.EARLY_WARNING_DAYS == 3.0
     assert config.IMAGE_SIZE == 192
     assert config.TEST_RATIO == 0.2

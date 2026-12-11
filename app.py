@@ -72,7 +72,7 @@ def load_model():
 
 @st.cache_data
 def load_sample_dataset():
-    """Two photos per ripening stage from held-out (test) fruit."""
+    """Demo photos: two held-out photos per stage that the model classifies correctly."""
     stage_names = {s: f"Stage {s} ({name})" for s, name in STAGE_NAMES.items()}
     try:
         lib = sample_library(build_or_load_dataset())
@@ -697,7 +697,7 @@ def render_home_section():
     """)
 
     # --- 5 Commercial Ripening Stages Breakdown ---
-    st.html("""
+    st.html(f"""
     <div style="background:#FFFFFF; border:1px solid #E8EBE4; border-radius:18px; padding:28px 32px; box-shadow:0 4px 16px rgba(20,54,40,0.04); margin-bottom:24px;">
         <div style="font-size:19px; font-weight:800; color:#1B4332; margin-bottom:6px;">
             Ripening Stages

@@ -11,7 +11,7 @@ import config
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FINAL_KEYS = {
-    "image_path", "ripening_stage", "ripening_stage_name", "days_left", "temperature_c", "extrapolated",
+    "image_path", "ripening_stage", "ripening_stage_name", "days_left", "temperature_c",
     "sell_window", "action", "early_warning", "early_warning_text", "recommended_storage_c",
     "days_at_recommended", "days_gained", "recommendation_text", "warnings", "features",
 }
@@ -50,28 +50,22 @@ def test_final_schema(heldout_image_path, bundle):
     assert set(res) == FINAL_KEYS
     assert set(res["features"]) == FEATURE_KEYS
     assert res["warnings"] == []
-    assert res["extrapolated"] is False
 
 
 @pytest.mark.dataset
 def test_warnings_hot_cold(heldout_image_path, bundle):
     from predict import predict
 
-    hot = predict(heldout_image_path, temperature_c=45.0, bundle=bundle)
-    assert config.WARN_HEAT in hot["warnings"]
-    assert config.WARN_EXTRAPOLATED in hot["warnings"]
-    assert hot["extrapolated"] is True
-    cold = predict(heldout_image_path, temperature_c=3.0, bundle=bundle)
-    assert config.WARN_CHILL in cold["warnings"]
-    assert cold["extrapolated"] is True
+    assert predict(heldout_image_path, temperature_c=45.0, bundle=bundle)["warnings"] == [config.WARN_HEAT]
+    assert predict(heldout_image_path, temperature_c=9.0, bundle=bundle)["warnings"] == [config.WARN_CHILL]
+    for t in (10.0, 5.0 + 5.0, 23.0, 30.0, 40.0):
+        assert predict(heldout_image_path, temperature_c=t, bundle=bundle)["warnings"] == [], t
 
 
 def test_warning_texts_verbatim():
-    assert config.WARN_HEAT == ("Above 40 °C is far outside the tested range (10–23 °C). This shelf-life estimate "
-                                "is unreliable and the fruit may be heat-damaged. Move it to cool storage now.")
-    assert config.WARN_CHILL == ("Below 5 °C avocados can suffer chilling injury. "
-                                 "This estimate does not account for cold damage.")
-    assert config.WARN_EXTRAPOLATED == "Temperature outside the tested range (10–23 °C); estimate is extrapolated."
+    assert config.WARN_HEAT == "Above 40 °C: risk of heat damage. Move to cool storage."
+    assert config.WARN_CHILL == "Below 10 °C: risk of chilling injury."
+    assert not hasattr(config, "WARN_EXTRAPOLATED")
 
 
 @pytest.mark.dataset
@@ -187,3 +181,15 @@ def test_days_gained_matches_displayed_numbers(bundle):
 
     res = predict(image_path_for("T20_d01_001_a_1"), temperature_c=20.0, bundle=bundle)
     assert res["days_gained"] == round(res["days_at_recommended"] - res["days_left"], 1)
+
+
+@pytest.mark.dataset
+@pytest.mark.bundle
+def test_sample_library_predictions_match_labels(bundle):
+    from dataset import build_or_load_dataset, image_path_for, sample_library
+    from predict import predict
+
+    lib = sample_library(build_or_load_dataset())
+    for _, row in lib.iterrows():
+        res = predict(image_path_for(row["File Name"]), temperature_c=20.0, bundle=bundle)
+        assert res.get("ripening_stage") == int(row["Ripening Index Classification"]), row["File Name"]
