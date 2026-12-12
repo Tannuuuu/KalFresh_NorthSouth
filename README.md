@@ -321,6 +321,15 @@ Development tools (in `requirements-dev.txt`): pytest 9.2.0, pip-audit 2.9.0, ru
 | `reports/` | Metrics, per-phase check outputs, audit output |
 | `tests/` | pytest suite |
 
+## 👥 Team North-South
+
+Built for the IIT Bombay AI Hackathon by:
+
+| Member | GitHub |
+| :--- | :--- |
+| Tanisha | [@Tannuuuu](https://github.com/Tannuuuu) |
+| Ramyasri | [@ramyasri848](https://github.com/ramyasri848) |
+
 ## 📄 Licence
 
 The code is under the MIT licence (`LICENSE`). The dataset is third-party; see *Dataset*.
